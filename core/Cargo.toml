@@ -1,0 +1,23 @@
+[package]
+name = "legion-core"
+version = "2.1.2"
+edition = "2021"
+description = "Dependency-free access layer for the LenovoLegionLinux kernel module (sysfs/hwmon)"
+license = "GPL-2.0-or-later"
+
+# Standalone on purpose: this crate has zero dependencies, so it builds and
+# tests offline. The GUI lives in ../gui and depends on this one by path.
+[workspace]
+
+[lib]
+name = "legion_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "legion-cli"
+path = "src/bin/legion-cli.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

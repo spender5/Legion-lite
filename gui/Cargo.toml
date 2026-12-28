@@ -1,0 +1,32 @@
+[package]
+name = "legion-lite"
+version = "2.1.2"
+edition = "2021"
+description = "Native control center for Lenovo Legion laptops on Linux"
+license = "GPL-2.0-or-later"
+
+# Standalone on purpose, see ../core/Cargo.toml.
+[workspace]
+
+[[bin]]
+name = "legion-lite"
+path = "src/main.rs"
+
+# Tiny privileged helper: the GUI runs as your user and asks polkit to run this
+# only for the handful of sysfs writes.
+[[bin]]
+name = "legion-helper"
+path = "src/bin/legion-helper.rs"
+
+[dependencies]
+legion-core = { path = "../core" }
+# Pure-Rust UI, no GTK/Qt. glow = OpenGL renderer (lighter than wgpu);
+# Wayland and X11 are both enabled so one binary works on either session.
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
