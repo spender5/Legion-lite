@@ -74,7 +74,7 @@ runtime-loaded Noto Sans fonts. No external icon theme is needed. Use
 
 ```
 cd packaging
-makepkg -sic
+makepkg -si
 ```
 
 Then launch **Legion Lite** from your application menu. No `pkexec` is needed
