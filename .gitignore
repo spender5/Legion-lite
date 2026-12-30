@@ -1,5 +1,29 @@
+# Rust build artifacts
 target/
-packaging/pkg/
+**/target/
+
+# makepkg build directories and package archives
 packaging/src/
+packaging/pkg/
 *.pkg.tar.zst
 *.pkg.tar.xz
+*.pkg.tar.*
+
+# Temporary files, logs and patches
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+*.patch
+*.diff
+
+# Editor and IDE caches
+.vscode/
+.idea/
+*.iml
+.history/
+
+# Local environment / secrets
+.env
+.env.*

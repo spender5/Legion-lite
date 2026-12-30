@@ -16,13 +16,12 @@ packaging/  PKGBUILD, .desktop file, icon, polkit policy
 
 Six pages in a dark, card-based layout:
 
-- **Home** — textured hero banner with your machine and live temperature ring,
-  quick links to real pages, animated CPU/RAM/GPU gauges and power-mode and
-  lighting shortcuts.
-- **Performance** — firmware power modes (Quiet / Balanced / Performance / Max
-  Power / Custom), the hardware GPU-mode switch (Hybrid / iGPU only / dGPU),
-  live thermal gauges, and firmware switches such as fan full-speed, G-Sync and
-  Windows key lock.
+- **Home** — welcome banner, quick access cards, and a "Frequently Used" row
+  with small hexagon CPU/RAM/GPU gauges, power-mode tabs, the GPU working mode
+  and a shortcut to lighting.
+- **Performance** — large CPU/GPU dials with a memory bar, power-mode tabs,
+  keyboard brightness, the fan mode switch and fan-curve preview, GPU working
+  mode and firmware switches such as G-Sync and Windows key lock.
 - **Fans** — live RPM cards, a draggable fan-curve editor for both fans with a
   precise point editor, apply/discard/restore-defaults, and a clear reminder
   that custom curves need Custom power mode. Only changed values are written.
@@ -35,7 +34,7 @@ Six pages in a dark, card-based layout:
   copyable diagnostics, reload, and an about dialog.
 
 The whole UI is rendered with custom egui widgets: rounded cards, a striped
-hero panel, ring gauges, sparklines, animated switches, vector icons and
+banner, ring gauges, sparklines, animated switches, vector icons and
 runtime-loaded Noto Sans fonts. No external icon theme is needed. Use
 **Ctrl+1 … Ctrl+6** to jump between pages.
 
