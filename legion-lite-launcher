@@ -1,0 +1,4 @@
+#!/bin/sh
+# Launch Legion Lite as the current user. The GUI never runs as root;
+# hardware writes go through /usr/bin/legion-helper via polkit.
+exec /usr/bin/legion-lite "$@"
