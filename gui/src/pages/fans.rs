@@ -19,30 +19,25 @@ impl App {
         ui.add_space(12.0);
         self.notice(ui);
         if self.snap.curves.is_empty() {
-            Frame::new()
-                .fill(CARD)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(rad(RADIUS))
-                .inner_margin(Margin::same(22))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 19.0, alpha(ACCENT, 22));
-                        draw_icon(ui.painter(), Icon::Info, rect.center(), 9.0, ACCENT);
-                        ui.vertical(|ui| {
-                            ui.add(egui::Label::new(
-                                RichText::new("No editable fan curves").font(font_semibold(14.0)).color(TEXT),
-                            ));
-                            label_wrapped(
-                                ui,
-                                "This model or driver version does not expose pwmN_auto_point* attributes.",
-                                11.5,
-                                MUTED,
-                            );
-                        });
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 19.0, alpha(ACCENT, 22));
+                    draw_icon(ui.painter(), Icon::Info, rect.center(), 9.0, ACCENT);
+                    ui.vertical(|ui| {
+                        ui.add(egui::Label::new(
+                            RichText::new("No editable fan curves").font(font_semibold(14.0)).color(TEXT),
+                        ));
+                        label_wrapped(
+                            ui,
+                            "This model or driver version does not expose pwmN_auto_point* attributes.",
+                            11.5,
+                            MUTED,
+                        );
                     });
                 });
+            });
             return;
         }
 
@@ -93,35 +88,30 @@ impl App {
         let mode = self.mode_label();
         let points = self.snap.curves.first().map(|c| c.points.len()).unwrap_or(0);
 
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::symmetric(16, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    chip(ui, unit, ACCENT_2, Some(Icon::Fan));
-                    chip(ui, mode, mode_color(self.snap.profile.as_deref()), Some(Icon::Gauge));
-                    if points > 0 {
-                        chip(ui, format!("{points} points"), MUTED, Some(Icon::Sliders));
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                chip(ui, unit, ACCENT_2, Some(Icon::Fan));
+                chip(ui, mode, mode_color(self.snap.profile.as_deref()), Some(Icon::Gauge));
+                if points > 0 {
+                    chip(ui, format!("{points} points"), MUTED, Some(Icon::Sliders));
+                }
+                if dirty {
+                    chip(ui, "Unsaved changes", ORANGE, Some(Icon::Warning));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if accent_button(ui, "Apply", Some(Icon::Check), dirty && can_write).clicked() {
+                        self.apply_curves();
                     }
-                    if dirty {
-                        chip(ui, "Unsaved changes", ORANGE, Some(Icon::Warning));
+                    if ghost_button(ui, "Discard", Some(Icon::Close), dirty).clicked() {
+                        self.discard_curves();
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if accent_button(ui, "Apply", Some(Icon::Check), dirty && can_write).clicked() {
-                            self.apply_curves();
-                        }
-                        if ghost_button(ui, "Discard", Some(Icon::Close), dirty).clicked() {
-                            self.discard_curves();
-                        }
-                        if ghost_button(ui, "Restore defaults", Some(Icon::Refresh), defaults).clicked() {
-                            self.restore_defaults();
-                        }
-                    });
+                    if ghost_button(ui, "Restore defaults", Some(Icon::Refresh), defaults).clicked() {
+                        self.restore_defaults();
+                    }
                 });
             });
+        });
     }
 
     // ------------------------------------------------------------ fan cards --
@@ -146,45 +136,40 @@ impl App {
                 } else {
                     0.0
                 };
-                Frame::new()
-                    .fill(CARD)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(rad(RADIUS))
-                    .inner_margin(Margin::same(16))
-                    .show(col, |ui| {
-                        ui.set_width(ui.available_width());
-                        section_header(ui, name, Some(if i == 0 { "CPU fan" } else { "GPU fan" }));
-                        ui.add_space(8.0);
-                        let max_text = if max > 0 { format!("max {max}") } else { "speed".to_string() };
-                        let color = if pct > 85.0 { RED } else { ACCENT };
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 18.0;
-                            ui.allocate_ui_with_layout(Vec2::new(146.0, 164.0), Layout::top_down(Align::Center), |ui| {
-                                ui.set_width(146.0);
-                                ring_gauge(ui, 118.0, pct, color, Icon::Fan, &format!("{rpm:.0}"), "RPM", "");
-                            });
-                            ui.vertical(|ui| {
-                                ui.set_width(ui.available_width());
-                                ui.spacing_mut().item_spacing.y = 5.0;
-                                label(ui, "DUTY CYCLE", 8.0, FAINT);
-                                ui.add(egui::Label::new(
-                                    RichText::new(percent(pct)).font(font_bold(26.0)).color(color),
-                                ));
-                                bar(ui, 6.0, pct / 100.0, color);
-                                ui.add_space(8.0);
-                                kv_row(
-                                    ui,
-                                    "Source",
-                                    if profile == "Custom" {
-                                        "Custom curve"
-                                    } else {
-                                        "Firmware curve"
-                                    },
-                                );
-                                kv_row(ui, "Maximum", &max_text);
-                            });
+                card_frame().show(col, |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(ui, name, Some(if i == 0 { "CPU fan" } else { "GPU fan" }));
+                    ui.add_space(8.0);
+                    let max_text = if max > 0 { format!("max {max}") } else { "speed".to_string() };
+                    let color = if pct > 85.0 { RED } else { ACCENT };
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 18.0;
+                        ui.allocate_ui_with_layout(Vec2::new(146.0, 164.0), Layout::top_down(Align::Center), |ui| {
+                            ui.set_width(146.0);
+                            ring_gauge(ui, 118.0, pct, color, Icon::Fan, &format!("{rpm:.0}"), "RPM", "");
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            label(ui, "DUTY CYCLE", 8.0, FAINT);
+                            ui.add(egui::Label::new(
+                                RichText::new(percent(pct)).font(font_bold(26.0)).color(color),
+                            ));
+                            bar(ui, 6.0, pct / 100.0, color);
+                            ui.add_space(8.0);
+                            kv_row(
+                                ui,
+                                "Source",
+                                if profile == "Custom" {
+                                    "Custom curve"
+                                } else {
+                                    "Firmware curve"
+                                },
+                            );
+                            kv_row(ui, "Maximum", &max_text);
                         });
                     });
+                });
             }
         });
     }

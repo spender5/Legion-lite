@@ -2,8 +2,8 @@
 //! technical outlines, chamfered panels and a restrained electric-blue accent.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin, Mesh, Painter, Pos2, Rect, Shadow,
-    Stroke, TextStyle, Vec2,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, InnerResponse, Margin, Mesh, Painter,
+    Pos2, Rect, Shadow, Stroke, TextStyle, Ui, Vec2,
 };
 use std::sync::Arc;
 
@@ -33,13 +33,10 @@ pub const ACCENT: Color32 = Color32::from_rgb(47, 155, 255);
 pub const ACCENT_2: Color32 = Color32::from_rgb(57, 199, 242);
 pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(98, 186, 255);
 pub const ACCENT_DIM: Color32 = Color32::from_rgb(15, 42, 70);
-/// Teal used for the selected thermal mode on Performance (as in Legion Space).
-pub const TEAL: Color32 = Color32::from_rgb(43, 224, 181);
 pub const RED: Color32 = Color32::from_rgb(255, 96, 111);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 174, 92);
 pub const YELLOW: Color32 = Color32::from_rgb(244, 208, 110);
 pub const GREEN: Color32 = Color32::from_rgb(62, 221, 156);
-pub const PURPLE: Color32 = Color32::from_rgb(177, 143, 255);
 
 pub const RADIUS: u8 = 6;
 
@@ -78,9 +75,8 @@ pub fn pretty_mode(raw: &str) -> String {
     legion_core::stats::mode_label(raw)
 }
 
-/// Accent for the active power mode. The UI chrome itself always uses Legion
-/// blue; mode chips borrow a restrained colour so the current profile is easy
-/// to spot without turning the whole window into a rainbow.
+/// Accent for the active power mode. Legion Space keeps its electric blue in
+/// every mode, so the UI does too.
 pub fn mode_color(_mode: Option<&str>) -> Color32 {
     ACCENT
 }
@@ -239,14 +235,72 @@ fn visuals() -> egui::Visuals {
 
 // Frames -----------------------------------------------------------------
 
-/// Thin-bordered Legion Space panel. Corners stay tight (4 px), shadows are
-/// almost invisible, and the surface contrast does the separating.
-pub fn card_frame() -> Frame {
-    Frame::new()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(rad(RADIUS))
-        .inner_margin(Margin::same(18))
+/// Legion Space panel: a thin outline with small raised tabs in the corners,
+/// like the "Lighting Profile" box on the Windows dashboard.
+pub struct Panel;
+
+pub fn card_frame() -> Panel {
+    Panel
+}
+
+impl Panel {
+    pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+        // Reserve a slot so the outline is painted behind the contents once
+        // their size is known.
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let out = Frame::new().inner_margin(Margin::same(18)).show(ui, add_contents);
+        ui.painter().set(slot, panel_shape(out.response.rect));
+        out
+    }
+}
+
+fn panel_shape(rect: Rect) -> egui::Shape {
+    let (l, t, r, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+    let tab = (rect.width() * 0.09).min(96.0);
+    let (cut, step) = (8.0_f32, 5.0_f32);
+    let points = vec![
+        Pos2::new(l + cut, t),
+        Pos2::new(l + tab, t),
+        Pos2::new(l + tab + step, t + step),
+        Pos2::new(r - tab - step, t + step),
+        Pos2::new(r - tab, t),
+        Pos2::new(r - cut, t),
+        Pos2::new(r, t + cut),
+        Pos2::new(r, b - cut),
+        Pos2::new(r - cut, b),
+        Pos2::new(r - tab, b),
+        Pos2::new(r - tab - step, b - step),
+        Pos2::new(l + tab + step, b - step),
+        Pos2::new(l + tab, b),
+        Pos2::new(l + cut, b),
+        Pos2::new(l, b - cut),
+        Pos2::new(l, t + cut),
+    ];
+    // The outline is not convex, so fill it with rectangles and stroke it on top.
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect.shrink2(Vec2::new(0.0, step)), CornerRadius::ZERO, CARD),
+        egui::Shape::rect_filled(
+            Rect::from_min_max(Pos2::new(l + cut, t), Pos2::new(l + tab, t + step)),
+            CornerRadius::ZERO,
+            CARD,
+        ),
+        egui::Shape::rect_filled(
+            Rect::from_min_max(Pos2::new(r - tab, t), Pos2::new(r - cut, t + step)),
+            CornerRadius::ZERO,
+            CARD,
+        ),
+        egui::Shape::rect_filled(
+            Rect::from_min_max(Pos2::new(l + cut, b - step), Pos2::new(l + tab, b)),
+            CornerRadius::ZERO,
+            CARD,
+        ),
+        egui::Shape::rect_filled(
+            Rect::from_min_max(Pos2::new(r - tab, b - step), Pos2::new(r - cut, b)),
+            CornerRadius::ZERO,
+            CARD,
+        ),
+        egui::Shape::closed_line(points, Stroke::new(1.0_f32, BORDER)),
+    ])
 }
 
 pub fn pill_frame(color: Color32) -> Frame {
@@ -362,7 +416,7 @@ pub fn draw_legion_mark(painter: &Painter, center: Pos2, radius: f32, color: Col
 
 /// Vertical louvred hero texture, tinted toward the Legion blue. Opaque
 /// stripe colours keep the look crisp under the OpenGL glow renderer.
-pub fn hero_stripes(painter: &Painter, rect: Rect, accent: Color32) {
+pub fn hero_stripes(painter: &Painter, rect: Rect) {
     let p = painter.with_clip_rect(rect);
     p.rect_filled(rect, rad(RADIUS), Color32::from_rgb(5, 9, 16));
     let pitch = 10.0_f32;
@@ -424,7 +478,6 @@ pub fn hero_stripes(painter: &Painter, rect: Rect, accent: Color32) {
         fade.add_triangle(k + 1, k + 2, k + 3);
     }
     p.add(egui::Shape::mesh(fade));
-    let _ = accent;
 }
 
 /// Rounded progress arc. Draws the filled part and round caps (small circles

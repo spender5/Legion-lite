@@ -5,9 +5,7 @@ use crate::app::App;
 use crate::backend::Job;
 use crate::theme::*;
 use crate::widgets::*;
-use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
-};
+use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 use legion_core::Led;
 
 impl App {
@@ -21,8 +19,8 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 21.0, alpha(PURPLE, 22));
-                    draw_icon(ui.painter(), Icon::Light, rect.center(), 10.0, PURPLE);
+                    ui.painter().circle_filled(rect.center(), 21.0, alpha(ACCENT, 22));
+                    draw_icon(ui.painter(), Icon::Light, rect.center(), 10.0, ACCENT);
                     ui.vertical(|ui| {
                         ui.add(egui::Label::new(
                             RichText::new("No controllable LEDs").font(font_semibold(15.0)).color(TEXT),
@@ -55,7 +53,7 @@ impl App {
                     } else {
                         0
                     };
-                    let color = if led.brightness == 0 { MUTED } else { PURPLE };
+                    let color = if led.brightness == 0 { MUTED } else { ACCENT };
                     chip(ui, format!("{} {}%", led.label, pct), color, Some(Icon::Light));
                 }
             });
@@ -99,84 +97,79 @@ impl App {
         }
         let mut draft = *self.led_draft.get(&id).unwrap_or(&led.brightness) as u32;
         let mut send: Option<u8> = None;
-        let accent = mix(ACCENT, PURPLE, 0.45);
+        let accent = ACCENT;
 
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                    let p = ui.painter();
-                    p.circle_filled(rect.center(), 17.0, alpha(accent, 24));
-                    p.circle_stroke(rect.center(), 17.0, Stroke::new(1.0_f32, alpha(accent, 120)));
-                    draw_icon(p, Icon::Light, rect.center(), 8.0, accent);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(egui::Label::new(
-                            RichText::new(&led.label).font(font_semibold(13.5)).color(TEXT),
-                        ));
-                        label(ui, &led.id, 9.2, FAINT);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        chip(
-                            ui,
-                            format!("{draft} / {max}"),
-                            if draft == 0 { MUTED } else { accent },
-                            Some(Icon::Light),
-                        );
-                    });
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                let p = ui.painter();
+                p.circle_filled(rect.center(), 17.0, alpha(accent, 24));
+                p.circle_stroke(rect.center(), 17.0, Stroke::new(1.0_f32, alpha(accent, 120)));
+                draw_icon(p, Icon::Light, rect.center(), 8.0, accent);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(
+                        RichText::new(&led.label).font(font_semibold(13.5)).color(TEXT),
+                    ));
+                    label(ui, &led.id, 9.2, FAINT);
                 });
-                ui.add_space(12.0);
-                let slider_color = if draft == 0 { MUTED } else { accent };
-                let (resp, changed) = hex_slider(ui, &mut draft, max, slider_color);
-                if changed && !resp.dragged() {
-                    send = Some(draft as u8);
-                }
-                if resp.drag_stopped() {
-                    send = Some(draft as u8);
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    // Deduplicate for LEDs with very few hardware levels (e.g.
-                    // max 1 or 2) so only one preset can ever look selected.
-                    let mut presets: Vec<(&str, u32)> = vec![("Off", 0)];
-                    if max == 1 {
-                        presets.push(("High", 1));
-                    } else if max == 2 {
-                        presets.push(("Low", 1));
-                        presets.push(("High", 2));
-                    } else {
-                        presets.push(("Low", (max as f32 * 0.25).round() as u32));
-                        presets.push(("Mid", (max as f32 * 0.5).round() as u32));
-                        presets.push(("High", max));
-                    }
-                    for (name, value) in presets {
-                        if preset_button(ui, name, draft == value).clicked() {
-                            draft = value;
-                            send = Some(value as u8);
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        label(
-                            ui,
-                            if draft == 0 {
-                                "Off".to_string()
-                            } else if draft == max {
-                                "Maximum".to_string()
-                            } else {
-                                format!("{:.0}%", draft as f32 / max as f32 * 100.0)
-                            },
-                            10.5,
-                            MUTED,
-                        );
-                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    chip(
+                        ui,
+                        format!("{draft} / {max}"),
+                        if draft == 0 { MUTED } else { accent },
+                        Some(Icon::Light),
+                    );
                 });
             });
+            ui.add_space(12.0);
+            let slider_color = if draft == 0 { MUTED } else { accent };
+            let (resp, changed) = hex_slider(ui, &mut draft, max, slider_color);
+            if changed && !resp.dragged() {
+                send = Some(draft as u8);
+            }
+            if resp.drag_stopped() {
+                send = Some(draft as u8);
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // Deduplicate for LEDs with very few hardware levels (e.g.
+                // max 1 or 2) so only one preset can ever look selected.
+                let mut presets: Vec<(&str, u32)> = vec![("Off", 0)];
+                if max == 1 {
+                    presets.push(("High", 1));
+                } else if max == 2 {
+                    presets.push(("Low", 1));
+                    presets.push(("High", 2));
+                } else {
+                    presets.push(("Low", (max as f32 * 0.25).round() as u32));
+                    presets.push(("Mid", (max as f32 * 0.5).round() as u32));
+                    presets.push(("High", max));
+                }
+                for (name, value) in presets {
+                    if preset_button(ui, name, draft == value).clicked() {
+                        draft = value;
+                        send = Some(value as u8);
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    label(
+                        ui,
+                        if draft == 0 {
+                            "Off".to_string()
+                        } else if draft == max {
+                            "Maximum".to_string()
+                        } else {
+                            format!("{:.0}%", draft as f32 / max as f32 * 100.0)
+                        },
+                        10.5,
+                        MUTED,
+                    );
+                });
+            });
+        });
 
         self.led_draft.insert(id.clone(), draft as u8);
         if let Some(value) = send {
@@ -267,7 +260,7 @@ fn lighting_preview(ui: &mut Ui, leds: &[Led]) {
     p.rect_stroke(deck, rad(6), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
 
     let kbd = led_fraction(leds, &["kbd", "keyboard"]).unwrap_or(0.0);
-    let lit = mix(ACCENT_2, PURPLE, 0.35);
+    let lit = ACCENT_2;
     let base_key = mix(CARD, BORDER, 0.35);
     let key_col = if kbd > 0.0 {
         mix(base_key, lit, 0.10 + 0.74 * kbd)
@@ -343,12 +336,12 @@ fn lighting_preview(ui: &mut Ui, leds: &[Led]) {
             p.rect_filled(
                 Rect::from_center_size(Pos2::new(cx, io_y), Vec2::new(122.0 * s, 14.0 * s)),
                 rad(3),
-                alpha(PURPLE, (26.0 * f) as u8),
+                alpha(ACCENT, (26.0 * f) as u8),
             );
         }
     }
     let io_col = match io {
-        Some(f) if f > 0.0 => mix(FAINT, lighten(PURPLE, 0.15), 0.3 + 0.7 * f),
+        Some(f) if f > 0.0 => mix(FAINT, ACCENT_BRIGHT, 0.3 + 0.7 * f),
         _ => alpha(FAINT, 150),
     };
     p.rect_filled(

@@ -565,17 +565,17 @@ pub fn switch(ui: &mut Ui, on: bool, enabled: bool) -> Response {
     let p = ui.painter();
     let track = mix(
         if enabled { TRACK } else { BORDER_SOFT },
-        if enabled { TEAL } else { TRACK },
+        if enabled { ACCENT } else { TRACK },
         t,
     );
     if on && enabled {
-        p.rect_filled(rect.expand(3.0), rad(4), alpha(TEAL, 22));
+        p.rect_filled(rect.expand(3.0), rad(4), alpha(ACCENT, 22));
     }
     p.rect_filled(rect, rad(4), track);
     p.rect_stroke(
         rect,
         rad(4),
-        Stroke::new(1.0_f32, if on && enabled { TEAL } else { BORDER }),
+        Stroke::new(1.0_f32, if on && enabled { ACCENT } else { BORDER }),
         StrokeKind::Inside,
     );
     let x = egui::lerp((rect.left() + 13.0)..=(rect.right() - 13.0), t);
@@ -669,68 +669,6 @@ pub fn icon_button(ui: &mut Ui, i: Icon, size: f32, tooltip: &str) -> Response {
 
 // ------------------------------------------------------------------- cards --
 
-/// Compact single-purpose tile used by the Home quick-controls row.
-pub fn control_tile(ui: &mut Ui, width: f32, icon_: Icon, title: &str, sub: &str, meta: &str, color: Color32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 66.0), Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = resp.hovered();
-    let p = ui.painter();
-    p.rect_filled(rect, rad(RADIUS), if hover { CARD_HOVER } else { CARD });
-    p.rect_stroke(
-        rect,
-        rad(RADIUS),
-        Stroke::new(
-            if hover { 1.2_f32 } else { 1.0_f32 },
-            if hover { mix(BORDER, color, 0.65) } else { BORDER },
-        ),
-        StrokeKind::Inside,
-    );
-    let ic = Pos2::new(rect.left() + 28.0, rect.center().y);
-    p.circle_filled(ic, 16.0, alpha(color, if hover { 32 } else { 20 }));
-    p.circle_stroke(ic, 16.0, Stroke::new(1.0_f32, alpha(color, if hover { 150 } else { 80 })));
-    draw_icon(p, icon_, ic, 7.2, color);
-
-    let meta_font = font_semibold(10.5);
-    let meta_w = (p.layout_no_wrap(meta.to_string(), meta_font.clone(), color).size().x + 18.0).min(width * 0.4);
-    let meta_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 16.0 - meta_w * 0.5, rect.center().y),
-        Vec2::new(meta_w, 22.0),
-    );
-    p.rect_filled(meta_rect, rad(255), mix(CARD, color, 0.14));
-    paint_text_truncated(
-        p,
-        meta_rect.center(),
-        Align2::CENTER_CENTER,
-        meta,
-        meta_font,
-        color,
-        meta_w - 12.0,
-    );
-
-    let text_w = (width - 102.0 - meta_w).max(40.0);
-    paint_text_truncated(
-        p,
-        Pos2::new(rect.left() + 54.0, rect.top() + 24.0),
-        Align2::LEFT_CENTER,
-        title,
-        font_semibold(13.0),
-        TEXT,
-        text_w,
-    );
-    paint_text_truncated(
-        p,
-        Pos2::new(rect.left() + 54.0, rect.top() + 43.0),
-        Align2::LEFT_CENTER,
-        sub,
-        FontId::proportional(10.5),
-        MUTED,
-        text_w,
-    );
-    resp
-}
-
-// ------------------------------------------------------------------ gauges --
-
 #[allow(clippy::too_many_arguments)]
 pub fn ring_gauge(
     ui: &mut Ui,
@@ -811,7 +749,7 @@ pub fn toggle_row(ui: &mut Ui, label_text: &str, desc: &str, on: bool, enabled: 
     let mut flip = None;
     ui.horizontal(|ui| {
         let icon_ = if dangerous { Icon::Warning } else { Icon::Check };
-        let color = if dangerous { ORANGE } else { TEAL };
+        let color = if dangerous { ORANGE } else { ACCENT };
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
         ui.painter().circle_filled(rect.center(), 12.0, alpha(color, 20));
         ui.painter()
@@ -940,10 +878,6 @@ pub fn percent(pct: f32) -> String {
     format!("{:.0}%", pct.clamp(0.0, 100.0))
 }
 
-pub fn celsius(c: f32) -> String {
-    format!("{c:.0}\u{b0}C")
-}
-
 // -------------------------------------------------------------------- bars --
 
 /// Slim rounded progress bar that fills the available width.
@@ -978,24 +912,13 @@ pub fn preset_button(ui: &mut Ui, text: &str, selected: bool) -> Response {
 
 /// Centered page heading with the small teal caret from Legion Space.
 pub fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(2.0);
-        ui.add(egui::Label::new(RichText::new(title).font(font_bold(21.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Truncate));
-        if !subtitle.is_empty() {
-            label(ui, subtitle, 11.0, MUTED);
-        }
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 12.0), Sense::hover());
-        let c = rect.center();
-        ui.painter().add(Shape::convex_polygon(
-            vec![
-                Pos2::new(c.x - 6.5, c.y - 3.0),
-                Pos2::new(c.x + 6.5, c.y - 3.0),
-                Pos2::new(c.x, c.y + 4.0),
-            ],
-            TEAL,
-            Stroke::NONE,
-        ));
-    });
+    ui.add(egui::Label::new(RichText::new(title).font(font_bold(20.0)).color(TEXT)).wrap_mode(egui::TextWrapMode::Truncate));
+    if !subtitle.is_empty() {
+        label(ui, subtitle, 11.0, MUTED);
+    }
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(44.0, 8.0), Sense::hover());
+    let line = egui::Rect::from_min_size(rect.left_top() + Vec2::new(0.0, 4.0), Vec2::new(44.0, 3.0));
+    ui.painter().rect_filled(line, rad(1), ACCENT);
 }
 
 /// Small circled question mark with a hover tooltip.
@@ -1079,48 +1002,29 @@ pub struct Dial<'a> {
 pub fn dial_gauge(ui: &mut Ui, size: f32, d: &Dial) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(size, size + 26.0), Sense::hover());
     let center = Pos2::new(rect.center().x, rect.top() + size * 0.5);
-    let r = size * 0.5 - 16.0;
-    let start = 135.0_f32;
-    let sweep = 270.0_f32;
+    let r = size * 0.5 - 22.0;
+    // Starts at the bottom and runs clockwise around the whole ring.
+    let start = 90.0_f32;
+    let sweep = 360.0_f32;
     let p = ui.painter();
 
-    // Tick ring.
-    for i in 0..=72 {
-        let a = (i as f32 * 5.0).to_radians();
-        let major = i % 6 == 0;
-        let r0 = r + 5.0;
-        let r1 = r + if major { 11.0 } else { 8.0 };
-        let col = if major {
-            alpha(BORDER_STRONG, 190)
-        } else {
-            alpha(BORDER, 130)
-        };
-        p.line_segment(
-            [
-                Pos2::new(center.x + r0 * a.cos(), center.y + r0 * a.sin()),
-                Pos2::new(center.x + r1 * a.cos(), center.y + r1 * a.sin()),
-            ],
-            Stroke::new(1.0_f32, col),
-        );
-    }
-
     // Thin outer accent sweep on the upper-left, as on the Legion dashboard.
-    arc(p, center, r + 13.0, 1.6, 198.0, 68.0, alpha(d.color, 190));
+    arc(p, center, r + 17.0, 2.5, 180.0, 52.0, alpha(d.color, 190));
 
     // Track and progress arc.
     p.circle_filled(center, r - 8.0, mix(BG_2, CARD, 0.35));
-    arc(p, center, r, 3.0, start, sweep, TRACK);
+    arc(p, center, r, 16.0, start, 360.0, TRACK);
     let frac = (d.pct / 100.0).clamp(0.0, 1.0);
     let filled = sweep * frac;
     if filled > 0.5 {
-        arc_glow(p, center, r, 7.0, start, filled, alpha(d.color, 46));
-        arc_gradient(p, center, r, 7.0, start, filled, ACCENT_2, d.color);
+        arc_glow(p, center, r, 16.0, start, filled, alpha(d.color, 46));
+        arc_gradient(p, center, r, 16.0, start, filled, ACCENT_2, d.color);
         let a = (start + filled).to_radians();
         let marker = Pos2::new(center.x + r * a.cos(), center.y + r * a.sin());
         p.line_segment(
             [
-                Pos2::new(center.x + (r - 7.0) * a.cos(), center.y + (r - 7.0) * a.sin()),
-                Pos2::new(center.x + (r + 8.0) * a.cos(), center.y + (r + 8.0) * a.sin()),
+                Pos2::new(center.x + (r - 10.0) * a.cos(), center.y + (r - 10.0) * a.sin()),
+                Pos2::new(center.x + (r + 14.0) * a.cos(), center.y + (r + 14.0) * a.sin()),
             ],
             Stroke::new(2.0_f32, Color32::WHITE),
         );
@@ -1128,7 +1032,7 @@ pub fn dial_gauge(ui: &mut Ui, size: f32, d: &Dial) -> Response {
     }
 
     // Inner ring and micro ticks.
-    let inner = r * 0.72;
+    let inner = r * 0.76;
     p.circle_filled(center, inner, BG_2);
     p.circle_stroke(center, inner, Stroke::new(1.0_f32, alpha(d.color, 90)));
     for i in 0..36 {
@@ -1147,7 +1051,7 @@ pub fn dial_gauge(ui: &mut Ui, size: f32, d: &Dial) -> Response {
     if let Some(t) = d.temp {
         paint_text_truncated(
             p,
-            Pos2::new(center.x - r * 0.86, center.y - r * 0.74),
+            Pos2::new(center.x - r - 18.0, center.y - r * 0.82),
             Align2::CENTER_CENTER,
             &format!("{t:.0}\u{b0}C"),
             font_semibold(10.5),
@@ -1207,6 +1111,73 @@ pub fn dial_gauge(ui: &mut Ui, size: f32, d: &Dial) -> Response {
     resp
 }
 
+/// Data for the small hexagon gauges on the home page.
+pub struct MiniDial<'a> {
+    pub pct: f32,
+    pub label: &'a str,
+    pub line1: &'a str,
+    pub line2: &'a str,
+}
+
+fn hex_points(center: Pos2, r: f32, frac: f32) -> Vec<Pos2> {
+    legion_core::geom::hex_path(center.x, center.y, r, frac)
+        .into_iter()
+        .map(|(x, y)| Pos2::new(x, y))
+        .collect()
+}
+
+/// Small hexagon gauge with its readings to the right, as in the "Frequently
+/// Used" row of the Legion Space home page.
+pub fn mini_hex(ui: &mut Ui, width: f32, d: &MiniDial) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 84.0), Sense::hover());
+    let p = ui.painter();
+    let r = 34.0_f32;
+    let center = Pos2::new(rect.left() + r + 6.0, rect.center().y);
+    p.add(Shape::line(hex_points(center, r, 1.0), Stroke::new(6.0_f32, TRACK)));
+    let frac = (d.pct / 100.0).clamp(0.0, 1.0);
+    if frac > 0.004 {
+        let pts = hex_points(center, r, frac);
+        p.add(Shape::line(pts.clone(), Stroke::new(11.0_f32, alpha(ACCENT, 40))));
+        p.add(Shape::line(pts, Stroke::new(6.0_f32, ACCENT)));
+    }
+    p.text(center, Align2::CENTER_CENTER, percent(d.pct), font_bold(15.0), TEXT);
+
+    let x = center.x + r + 14.0;
+    let w = (rect.right() - x).max(20.0);
+    for (dy, text, font, color) in [
+        (-18.0_f32, d.label, font_semibold(14.0), TEXT),
+        (2.0, d.line1, FontId::proportional(11.0), MUTED),
+        (19.0, d.line2, FontId::proportional(11.0), MUTED),
+    ] {
+        paint_text_truncated(p, Pos2::new(x, center.y + dy), Align2::LEFT_CENTER, text, font, color, w);
+    }
+}
+
+/// Colour wheel button that opens the lighting page.
+pub fn lighting_theme_button(ui: &mut Ui, width: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    let fill = if resp.hovered() { CARD_HOVER } else { CARD_2 };
+    p.rect_filled(rect, rad(RADIUS), fill);
+    p.rect_stroke(rect, rad(RADIUS), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+    let c = Pos2::new(rect.left() + 28.0, rect.center().y);
+    for i in 0..36 {
+        let hue = egui::ecolor::Hsva::new(i as f32 / 36.0, 0.9, 1.0, 1.0);
+        arc(p, c, 12.0, 7.0, i as f32 * 10.0, 11.0, Color32::from(hue));
+    }
+    paint_text_truncated(
+        p,
+        Pos2::new(rect.left() + 52.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Lighting Theme Options",
+        font_semibold(12.5),
+        TEXT,
+        rect.width() - 58.0,
+    );
+    resp
+}
+
 /// Chamfered four-way power mode selector (Quiet / Balance / Performance /
 /// Custom), like the selector on the Legion dashboard.
 pub fn segmented_select(ui: &mut Ui, width: f32, options: &[(String, String)], selected: Option<&str>) -> Option<String> {
@@ -1214,7 +1185,7 @@ pub fn segmented_select(ui: &mut Ui, width: f32, options: &[(String, String)], s
         return None;
     }
     let n = options.len();
-    let gap = 0.0;
+    let gap = 4.0;
     let seg_w = ((width - gap * (n as f32 - 1.0)).max(120.0)) / n as f32;
     let mut picked = None;
     ui.horizontal(|ui| {
@@ -1259,6 +1230,7 @@ pub fn segmented_select(ui: &mut Ui, width: f32, options: &[(String, String)], s
                     Pos2::new(rect.left(), rect.bottom()),
                 ]
             };
+            let pts_outline = if i + 1 == n { Some(rect.right() - 30.0) } else { None };
             let fill = if active {
                 mix(CARD, ACCENT, 0.24)
             } else if hover {
@@ -1302,6 +1274,15 @@ pub fn segmented_select(ui: &mut Ui, width: f32, options: &[(String, String)], s
                 },
                 seg_w - 22.0,
             );
+            if let Some(x) = pts_outline.filter(|_| raw == "custom" && seg_w >= 130.0) {
+                draw_icon(
+                    p,
+                    Icon::Sliders,
+                    Pos2::new(x, rect.center().y),
+                    6.5,
+                    if active { ACCENT_BRIGHT } else { TEXT_SOFT },
+                );
+            }
             if resp.clicked() && !active {
                 picked = Some(raw.clone());
             }
@@ -1457,7 +1438,7 @@ pub fn curve_preview(ui: &mut Ui, curves: &[FanCurve], cpu_temp: Option<f32>, he
         let color = match fi {
             0 => ACCENT,
             1 => ACCENT_2,
-            _ => PURPLE,
+            _ => ACCENT,
         };
         let mut pts: Vec<(f32, f32)> = curve
             .points

@@ -957,7 +957,8 @@ impl eframe::App for App {
                     .id_salt(self.page.nav_label())
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                        // Keep cards clear of the scrollbar.
+                        ui.set_width(ui.available_width() - 14.0);
                         match self.page {
                             Page::Home => self.page_home(ui),
                             Page::Performance => self.page_performance(ui),
