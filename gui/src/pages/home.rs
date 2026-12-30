@@ -1,13 +1,10 @@
-//! Dashboard: hero banner, quick access, live telemetry and quick controls.
+//! Dashboard: Legion Space-style home banner, quick access cards, live CPU /
+//! RAM / GPU telemetry, the power-mode selector and lighting / GPU summaries.
 
 use crate::app::{App, Page};
 use crate::theme::*;
 use crate::widgets::*;
-use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
-    Vec2,
-};
-use legion_core::geom::hex_path;
+use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use legion_core::stats::GpuState;
 
 impl App {
@@ -16,10 +13,13 @@ impl App {
         ui.add_space(14.0);
         self.notice(ui);
         self.quick_access(ui);
+        ui.add_space(18.0);
+        self.telemetry_panel(ui);
         ui.add_space(16.0);
-        self.metrics(ui);
-        ui.add_space(16.0);
-        self.profile_bar(ui);
+        ui.columns(2, |cols| {
+            self.lighting_summary(&mut cols[0]);
+            self.gpu_mode_card(&mut cols[1]);
+        });
         ui.add_space(16.0);
         self.quick_controls(ui);
     }
@@ -28,120 +28,35 @@ impl App {
 
     fn hero(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 132.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 148.0), Sense::hover());
         let p = ui.painter().with_clip_rect(rect);
-        let accent = mode_color(self.snap.profile.as_deref());
-
-        // Dark, slightly tinted base. The stripes are only a texture on top of
-        // this, so the headline stays high-contrast at every window size.
-        p.rect_filled(rect, rad(RADIUS), mix(CARD, accent, 0.04));
-        hero_stripes(&p, rect, accent);
-        radial_glow(
+        hero_stripes(&p, rect, ACCENT);
+        // Large watermark emblem, like the Legion Space welcome banner.
+        draw_legion_mark(
             &p,
-            Pos2::new(rect.right() - 88.0, rect.center().y),
-            132.0,
-            mix(CARD, accent, 0.17),
-            mix(CARD, accent, 0.04),
-        );
-        p.rect_stroke(rect, rad(RADIUS), Stroke::new(1.0_f32, alpha(accent, 45)), StrokeKind::Inside);
-        p.rect_filled(
-            Rect::from_min_size(rect.min, Vec2::new(rect.width(), 2.0)),
-            rad(2),
-            alpha(accent, 110),
-        );
-
-        // Watermark emblem.
-        let wm = Pos2::new(rect.center().x, rect.center().y);
-        for (r, a) in [(68.0_f32, 11_u8), (54.0, 10), (40.0, 9)] {
-            p.add(egui::Shape::line(
-                hex_path(wm.x, wm.y, r, 1.0)
-                    .into_iter()
-                    .map(|(x, y)| Pos2::new(x, y))
-                    .collect(),
-                Stroke::new(1.2_f32, alpha(accent, a)),
-            ));
-        }
-
-        let text_limit = (rect.width() - 250.0).max(180.0);
-        paint_text_truncated(
-            &p,
-            Pos2::new(rect.left() + 30.0, rect.top() + 36.0),
-            Align2::LEFT_CENTER,
-            "Legion Lite",
-            font_bold(26.0),
-            TEXT,
-            text_limit,
-        );
-        let driver = if self.snap.module_loaded {
-            "driver active"
-        } else {
-            "driver not loaded"
-        };
-        paint_text_truncated(
-            &p,
-            Pos2::new(rect.left() + 30.0, rect.top() + 62.0),
-            Align2::LEFT_CENTER,
-            &format!("{} · {}", self.snap.system.model, driver),
-            FontId::proportional(12.5),
-            TEXT_SOFT,
-            text_limit,
-        );
-
-        // Live chips along the bottom, stopping before the temperature ring.
-        let mut chip_x = rect.left() + 30.0;
-        let y = rect.bottom() - 24.0;
-        let chip_limit = rect.right() - 185.0;
-        let mode_accent = mode_color(self.snap.profile.as_deref());
-        chip_x += hero_chip(&p, chip_x, y, &self.mode_label(), mode_accent, Some(Icon::Gauge));
-        if let Some(t) = self.cpu_temp() {
-            if chip_x < chip_limit {
-                chip_x += hero_chip(&p, chip_x, y, &format!("CPU {t:.0}\u{b0}C"), temp_color(t), Some(Icon::Temp));
-            }
-        }
-        let avg_fan = self.average_fan_rpm();
-        if avg_fan > 0.0 && chip_x < chip_limit {
-            chip_x += hero_chip(&p, chip_x, y, &format!("Fans {avg_fan:.0} RPM"), ACCENT_2, Some(Icon::Fan));
-        }
-        if chip_x < chip_limit {
-            if let Some(b) = &self.snap.battery {
-                if let Some(cap) = b.capacity {
-                    hero_chip(
-                        &p,
-                        chip_x,
-                        y,
-                        &format!("{cap}%{}", if b.on_ac { " · AC" } else { "" }),
-                        if cap <= 20 { RED } else { GREEN },
-                        Some(Icon::Battery),
-                    );
-                }
-            }
-        }
-
-        // Temperature ring on the right.
-        let c = Pos2::new(rect.right() - 88.0, rect.center().y);
-        let radius = 44.0;
-        p.circle_filled(c, radius - 7.0, alpha(Color32::BLACK, 60));
-        p.circle_stroke(c, radius, Stroke::new(7.0_f32, alpha(Color32::WHITE, 22)));
-        let temp = self.cpu_temp().unwrap_or(0.0);
-        let color = if temp > 0.0 { temp_color(temp) } else { MUTED };
-        let sweep = (temp / 100.0).clamp(0.0, 1.0) * 360.0;
-        if sweep > 0.5 {
-            arc_glow(&p, c, radius, 7.0, -90.0, sweep, color);
-            arc_gradient(&p, c, radius, 7.0, -90.0, sweep, color, lighten(color, 0.35));
-        }
-        p.text(
-            Pos2::new(c.x, c.y - 6.0),
-            Align2::CENTER_CENTER,
-            if temp > 0.0 { format!("{temp:.0}\u{b0}") } else { "--".into() },
-            font_bold(22.0),
-            TEXT,
+            Pos2::new(rect.center().x + 4.0, rect.center().y),
+            76.0,
+            alpha(ACCENT_2, 30),
         );
         p.text(
-            Pos2::new(c.x, c.y + 16.0),
+            Pos2::new(rect.center().x, rect.center().y - 4.0),
             Align2::CENTER_CENTER,
-            "CPU TEMP",
-            font_semibold(8.0),
-            MUTED,
+            "Welcome To Legion Lite",
+            font_bold((rect.width() * 0.036).clamp(24.0, 34.0)),
+            Color32::WHITE,
+        );
+        p.text(
+            Pos2::new(rect.center().x, rect.center().y + 28.0),
+            Align2::CENTER_CENTER,
+            "Native control center for your Lenovo Legion laptop",
+            FontId::proportional(11.5),
+            Color32::from_rgb(190, 205, 235),
+        );
+        p.rect_stroke(
+            rect,
+            rad(RADIUS),
+            Stroke::new(1.0_f32, alpha(ACCENT, 85)),
+            egui::StrokeKind::Inside,
         );
     }
 
@@ -149,258 +64,295 @@ impl App {
 
     fn quick_access(&mut self, ui: &mut Ui) {
         section_header(ui, "Quick Access", None);
-        ui.add_space(12.0);
-        let w = ((ui.available_width() - 36.0) / 4.0).max(150.0);
+        ui.add_space(16.0);
+        let gap = 12.0;
+        let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
         let avg = self.average_fan_rpm();
-        let temp = self
-            .cpu_temp()
-            .map(|t| format!("{t:.0}\u{b0}"))
-            .unwrap_or_else(|| "--".into());
         let mode = self.mode_label();
         let zones = self.snap.leds.len();
-        let (bat_metric, bat_label) = match &self.snap.battery {
+        let (bat, bat_sub) = match &self.snap.battery {
             Some(b) => match b.capacity {
                 Some(cap) => (
                     format!("{cap}%"),
                     if b.on_ac {
-                        "ON AC".to_string()
+                        "Connected to AC".to_string()
                     } else {
-                        "ON BATTERY".to_string()
+                        "Running on battery".to_string()
                     },
                 ),
-                None => ("--".into(), "NO BATTERY".into()),
+                None => ("--".into(), "No battery data".to_string()),
             },
-            None => ("--".into(), "NO BATTERY".into()),
+            None => ("--".into(), "No battery detected".to_string()),
         };
+        let mut go: Option<Page> = None;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            self.quick_access_card(
-                ui,
-                w,
-                Icon::Gauge,
-                "Performance",
-                &format!("{mode} mode"),
-                &temp,
-                "CPU TEMP",
-                ACCENT,
-                Some(Page::Performance),
-            );
-            self.quick_access_card(
-                ui,
-                w,
-                Icon::Fan,
-                "Fans",
-                "Curves and sensors",
-                &if avg >= 1000.0 {
-                    format!("{:.1}k", avg / 1000.0)
-                } else {
-                    format!("{avg:.0}")
-                },
-                "RPM",
-                ACCENT_2,
-                Some(Page::Fans),
-            );
-            self.quick_access_card(
-                ui,
-                w,
-                Icon::Light,
-                "Lighting",
-                "Keyboard and chassis",
-                &format!("{zones}"),
-                "LED ZONES",
-                PURPLE,
-                Some(Page::Lighting),
-            );
-            self.quick_access_card(
+            ui.spacing_mut().item_spacing.x = gap;
+            if feature_card(ui, w, Icon::Gauge, "Performance", &format!("{mode} mode"), ACCENT).clicked() {
+                go = Some(Page::Performance);
+            }
+            let fans_sub = if avg > 0.0 {
+                format!("{avg:.0} RPM average")
+            } else {
+                "Curves and sensors".to_string()
+            };
+            if feature_card(ui, w, Icon::Fan, "Fans", &fans_sub, ACCENT_2).clicked() {
+                go = Some(Page::Fans);
+            }
+            let zones_sub = match zones {
+                0 => "No LED zones".to_string(),
+                1 => "1 controllable zone".to_string(),
+                n => format!("{n} controllable zones"),
+            };
+            if feature_card(ui, w, Icon::Light, "Lighting", &zones_sub, PURPLE).clicked() {
+                go = Some(Page::Lighting);
+            }
+            if feature_card(
                 ui,
                 w,
                 Icon::Battery,
                 "Battery care",
-                "Charge and health",
-                &bat_metric,
-                &bat_label,
+                &format!("{bat} \u{b7} {bat_sub}"),
                 GREEN,
-                Some(Page::Battery),
-            );
-        });
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn quick_access_card(
-        &mut self,
-        ui: &mut Ui,
-        w: f32,
-        icon_: Icon,
-        title: &str,
-        sub: &str,
-        metric: &str,
-        metric_label: &str,
-        accent: Color32,
-        page: Option<Page>,
-    ) -> Response {
-        let r = quick_card(ui, w, icon_, title, sub, metric, metric_label, true, accent);
-        if let Some(p) = page {
-            if r.clicked() {
-                self.page = p;
+            )
+            .clicked()
+            {
+                go = Some(Page::Battery);
             }
+        });
+        if let Some(page) = go {
+            self.page = page;
         }
-        r
     }
 
-    // ----------------------------------------------------------------- metrics --
+    // -------------------------------------------------------------- telemetry --
 
-    fn metrics(&mut self, ui: &mut Ui) {
-        section_header(ui, "Live telemetry", Some("updates every second"));
-        ui.add_space(12.0);
-        let w = ((ui.available_width() - 20.0) / 3.0).max(180.0);
+    fn telemetry_panel(&mut self, ui: &mut Ui) {
+        let cpu_pct = self.live.cpu_pct.clamp(0.0, 100.0);
+        let cpu_clock = self
+            .live
+            .cpu_freq
+            .map(|f| format!("{f:.2} GHZ"))
+            .unwrap_or_else(|| "\u{2014}".into());
+        let cpu_t = self.cpu_temp();
+        let gpu_t = self.gpu_temp();
         let avg_fan = self.average_fan_rpm();
-        let fan_text = if avg_fan > 0.0 {
-            format!("{avg_fan:.0} RPM")
-        } else {
-            "unavailable".into()
+        let fan = if avg_fan > 0.0 { Some(avg_fan) } else { None };
+        let (gpu_pct, gpu_clock, gpu_value) = match &self.live.gpu {
+            GpuState::Active(g) => (
+                g.util.clamp(0.0, 100.0),
+                g.clock_mhz
+                    .map(|c| format!("{:.2} GHZ", c / 1000.0))
+                    .unwrap_or_else(|| "\u{2014}".into()),
+                percent(g.util),
+            ),
+            GpuState::Asleep => (0.0, "SUSPENDED".into(), "--".into()),
+            GpuState::Unknown => (0.0, "NO DATA".into(), "--".into()),
         };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-
-            let cpu = self.live.cpu_pct.clamp(0.0, 100.0);
-            let freq = self
-                .live
-                .cpu_freq
-                .map(|f| format!("{f:.2} GHz"))
-                .unwrap_or_else(|| "\u{2014}".into());
-            let temp = self
-                .cpu_temp()
-                .map(|t| format!("{t:.0}\u{b0}C"))
-                .unwrap_or_else(|| "\u{2014}".into());
-            telemetry_card(
-                ui,
-                w,
-                "CPU",
-                cpu,
-                load_color(cpu),
-                Icon::Cpu,
-                &self.live.cpu_hist,
-                [("CLOCK", freq), ("TEMP", temp), ("FAN", fan_text.clone())],
-            );
-
-            let mem = self.live.mem;
-            let mem_pct = mem.map(|m| m.percent()).unwrap_or(0.0);
-            let (used, total, free) = match mem {
-                Some(m) => (
-                    format!("{:.1} GB", m.used_gib),
-                    format!("{:.1} GB", m.total_gib),
-                    format!("{:.1} GB", m.available_gib()),
-                ),
-                None => ("\u{2014}".into(), "\u{2014}".into(), "\u{2014}".into()),
-            };
-            telemetry_card(
-                ui,
-                w,
-                "Memory",
-                mem_pct,
-                ACCENT_2,
-                Icon::Memory,
-                &self.live.mem_hist,
-                [("USED", used), ("AVAILABLE", free), ("TOTAL", total)],
-            );
-
-            let (gpu, gpu_clock, gpu_temp) = match &self.live.gpu {
-                GpuState::Active(g) => (
-                    g.util,
-                    g.clock_mhz
-                        .map(|c| format!("{c:.0} MHz"))
-                        .unwrap_or_else(|| "\u{2014}".into()),
-                    self.gpu_temp()
-                        .map(|t| format!("{t:.0}\u{b0}C"))
-                        .unwrap_or_else(|| "\u{2014}".into()),
-                ),
-                GpuState::Asleep => (0.0, "Suspended".into(), "\u{2014}".into()),
-                GpuState::Unknown => (0.0, "\u{2014}".into(), "\u{2014}".into()),
-            };
-            telemetry_card(
-                ui,
-                w,
-                "GPU",
-                gpu,
-                load_color(gpu),
-                Icon::Gpu,
-                &self.live.gpu_hist,
-                [("CLOCK", gpu_clock), ("TEMP", gpu_temp), ("FAN", fan_text)],
-            );
-        });
-    }
-
-    // -------------------------------------------------------------- profile --
-
-    fn profile_bar(&mut self, ui: &mut Ui) {
-        let mut choices = self.snap.choices.clone();
-        if choices.is_empty() {
-            if let Some(p) = &self.snap.profile {
-                choices.push(p.clone());
-            }
-        }
+        let mem = self.live.mem;
+        let mem_pct = mem.map(|m| m.percent()).unwrap_or(0.0);
+        let mem_used = mem
+            .map(|m| format!("{:.1} / {:.1} GB", m.used_gib, m.total_gib))
+            .unwrap_or_else(|| "\u{2014}".into());
+        let mem_avail = mem
+            .map(|m| format!("{:.1} GB available", m.available_gib()))
+            .unwrap_or_default();
+        let choices = self.profile_choices();
         let current = self.snap.profile.clone();
         let mut pick: Option<String> = None;
+        let mut open_fans = false;
 
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::symmetric(16, 14))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(3.0, 15.0), Sense::hover());
-                    ui.painter().rect_filled(rect, rad(2), mode_color(current.as_deref()));
-                    ui.add_space(1.0);
-                    ui.add(egui::Label::new(
-                        RichText::new("Power mode").font(font_semibold(13.5)).color(TEXT),
-                    ));
-                    ui.add_space(4.0);
-                    label(ui, "applies instantly", 10.5, FAINT);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, Icon::Sliders, 26.0, "Open fan settings").clicked() {
-                            self.page = Page::Fans;
-                        }
-                        ui.add_space(2.0);
-                        label(ui, "Fn+Q cycles", 10.5, FAINT);
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            section_header(ui, "Frequently Used", Some("updates every second"));
+            ui.add_space(12.0);
+
+            let avail = ui.available_width();
+            let gauge = ((avail - 30.0) * 0.30).clamp(168.0, 222.0);
+            let center_w = (avail - gauge * 2.0 - 20.0).max(180.0);
+            let dial_h = gauge + 26.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.allocate_ui_with_layout(Vec2::new(gauge, dial_h), Layout::top_down(Align::Center), |ui| {
+                    ui.set_width(gauge);
+                    dial_gauge(
+                        ui,
+                        gauge,
+                        &Dial {
+                            pct: cpu_pct,
+                            label: "CPU",
+                            value: &percent(cpu_pct),
+                            sub: &cpu_clock,
+                            temp: cpu_t,
+                            fan_rpm: fan,
+                            color: ACCENT_2,
+                        },
+                    );
+                });
+
+                ui.allocate_ui_with_layout(Vec2::new(center_w, dial_h), Layout::top_down(Align::Center), |ui| {
+                    ui.set_width(center_w);
+                    ui.add_space(30.0);
+                    ui.vertical_centered(|ui| {
+                        let cw = (center_w - 24.0).min(360.0);
+                        ui.allocate_ui_with_layout(Vec2::new(cw, 150.0), Layout::top_down(Align::Center), |ui| {
+                            ui.set_width(cw);
+                            ui.add(egui::Label::new(
+                                RichText::new("MEMORY").font(font_semibold(10.5)).color(ACCENT_2),
+                            ));
+                            ui.add_space(2.0);
+                            ui.add(egui::Label::new(
+                                RichText::new(percent(mem_pct)).font(font_bold(28.0)).color(TEXT),
+                            ));
+                            label(ui, mem_used, 11.0, MUTED);
+                            ui.add_space(12.0);
+                            // RAM bar with small markers at both ends.
+                            let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(cw, 26.0), Sense::hover());
+                            let p = ui.painter();
+                            let track = Rect::from_center_size(bar_rect.center(), Vec2::new(cw, 10.0));
+                            p.rect_filled(track, rad(2), BG_2);
+                            p.rect_stroke(track, rad(2), Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+                            let frac = (mem_pct / 100.0).clamp(0.0, 1.0);
+                            if frac > 0.0 {
+                                let fill = Rect::from_min_size(
+                                    track.min + Vec2::new(1.0, 1.0),
+                                    Vec2::new(((track.width() - 2.0) * frac).max(3.0), track.height() - 2.0),
+                                );
+                                p.rect_filled(fill, rad(1), ACCENT_2);
+                            }
+                            for (x, up) in [
+                                (track.left(), true),
+                                (track.right(), true),
+                                (track.left(), false),
+                                (track.right(), false),
+                            ] {
+                                let y = if up { track.top() - 2.0 } else { track.bottom() + 2.0 };
+                                let dy = if up { -5.0 } else { 5.0 };
+                                p.add(egui::Shape::convex_polygon(
+                                    vec![Pos2::new(x - 4.0, y), Pos2::new(x + 4.0, y), Pos2::new(x, y + dy)],
+                                    MUTED,
+                                    Stroke::NONE,
+                                ));
+                            }
+                            ui.add_space(4.0);
+                            label(ui, mem_avail.clone(), 10.5, FAINT);
+                        });
                     });
                 });
-                ui.add_space(10.0);
 
-                if choices.is_empty() {
-                    label(ui, "No platform profiles are exposed by this driver.", 11.5, MUTED);
-                    return;
-                }
-
-                let n = choices.len() as f32;
-                let gap = 8.0;
-                let tile_w = ((ui.available_width() - (n - 1.0) * gap - 3.0) / n).clamp(96.0, 340.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
-                    for raw in &choices {
-                        let selected = current.as_deref() == Some(raw.as_str());
-                        let accent = mode_color(Some(raw.as_str()));
-                        if profile_tile(
-                            ui,
-                            tile_w,
-                            &pretty_mode(raw),
-                            mode_desc(raw),
-                            selected,
-                            accent,
-                            mode_icon(raw),
-                        )
-                        .clicked()
-                            && !selected
-                        {
-                            pick = Some(raw.clone());
-                        }
-                    }
+                ui.allocate_ui_with_layout(Vec2::new(gauge, dial_h), Layout::top_down(Align::Center), |ui| {
+                    ui.set_width(gauge);
+                    dial_gauge(
+                        ui,
+                        gauge,
+                        &Dial {
+                            pct: gpu_pct,
+                            label: "GPU",
+                            value: &gpu_value,
+                            sub: &gpu_clock,
+                            temp: gpu_t,
+                            fan_rpm: fan,
+                            color: ACCENT,
+                        },
+                    );
                 });
             });
 
+            ui.add_space(10.0);
+            divider(ui);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Label::new(
+                    RichText::new("Power mode").font(font_semibold(12.5)).color(TEXT_SOFT),
+                ));
+                ui.add_space(2.0);
+                label(ui, "applies instantly", 10.0, FAINT);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icon_button(ui, Icon::Sliders, 22.0, "Open fan settings").clicked() {
+                        open_fans = true;
+                    }
+                    ui.add_space(2.0);
+                    label(ui, "Fn + Q cycles", 10.0, FAINT);
+                });
+            });
+            ui.add_space(8.0);
+            let options: Vec<(String, String)> = choices.iter().map(|raw| (raw.clone(), pretty_mode(raw))).collect();
+            if options.is_empty() {
+                label(ui, "No platform profiles are exposed by this driver.", 11.5, MUTED);
+            } else {
+                pick = segmented_select(ui, ui.available_width(), &options, current.as_deref());
+            }
+        });
+
         if let Some(raw) = pick {
             self.ask_profile(raw);
+        }
+        if open_fans {
+            self.page = Page::Fans;
+        }
+    }
+
+    // ------------------------------------------------------ lighting summary --
+
+    fn lighting_summary(&mut self, ui: &mut Ui) {
+        let leds = self.snap.leds.clone();
+        let mut open = false;
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                draw_icon(ui.painter(), Icon::Light, rect.center(), 8.0, PURPLE);
+                ui.add(egui::Label::new(
+                    RichText::new("Lighting Profile").font(font_semibold(13.0)).color(TEXT),
+                ));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    label(
+                        ui,
+                        format!("{} {}", leds.len(), if leds.len() == 1 { "zone" } else { "zones" }),
+                        10.5,
+                        FAINT,
+                    );
+                });
+            });
+            ui.add_space(10.0);
+            if leds.is_empty() {
+                label_wrapped(
+                    ui,
+                    "The driver does not expose keyboard or chassis LEDs on this model.",
+                    11.5,
+                    MUTED,
+                );
+            } else {
+                let color = mix(ACCENT, PURPLE, 0.45);
+                for led in leds.iter().take(4) {
+                    let max = led.max.max(1) as f32;
+                    let frac = (led.brightness as f32 / max).clamp(0.0, 1.0);
+                    ui.horizontal(|ui| {
+                        label(ui, &led.label, 11.5, TEXT_SOFT);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            label(
+                                ui,
+                                format!("{} / {}", led.brightness, led.max),
+                                10.5,
+                                if led.brightness == 0 { FAINT } else { color },
+                            );
+                        });
+                    });
+                    bar(ui, 6.0, frac, color);
+                    ui.add_space(6.0);
+                }
+                if leds.len() > 4 {
+                    label(ui, format!("+ {} more zones", leds.len() - 4), 10.5, FAINT);
+                }
+            }
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if accent_button(ui, "Open lighting", Some(Icon::Light), true).clicked() {
+                    open = true;
+                }
+            });
+        });
+        if open {
+            self.page = Page::Lighting;
         }
     }
 
@@ -409,7 +361,8 @@ impl App {
     fn quick_controls(&mut self, ui: &mut Ui) {
         section_header(ui, "Quick controls", None);
         ui.add_space(10.0);
-        let w = ((ui.available_width() - 24.0) / 3.0).max(150.0);
+        let gap = 12.0;
+        let w = ((ui.available_width() - gap * 2.0) / 3.0).max(150.0);
         let avg = self.average_fan_rpm();
         let zones = self.snap.leds.len();
         let battery = self
@@ -420,9 +373,14 @@ impl App {
             .map(|c| format!("{c}%"))
             .unwrap_or_else(|| "\u{2014}".into());
         let on_ac = self.snap.battery.as_ref().map(|b| b.on_ac).unwrap_or(false);
+        let mut go: Option<Page> = None;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let lighting_sub = if zones == 1 { "1 zone" } else { "Keyboard and chassis" };
+            ui.spacing_mut().item_spacing.x = gap;
+            let lighting_sub = if zones == 1 {
+                "1 controllable zone"
+            } else {
+                "Brightness zones"
+            };
             if control_tile(
                 ui,
                 w,
@@ -434,20 +392,20 @@ impl App {
             )
             .clicked()
             {
-                self.page = Page::Lighting;
+                go = Some(Page::Lighting);
             }
             if control_tile(
                 ui,
                 w,
                 Icon::Fan,
                 "Fans",
-                "Curves and live sensors",
+                "Curves & sensors",
                 &format!("{avg:.0} RPM"),
                 ACCENT_2,
             )
             .clicked()
             {
-                self.page = Page::Fans;
+                go = Some(Page::Fans);
             }
             if control_tile(
                 ui,
@@ -460,9 +418,12 @@ impl App {
             )
             .clicked()
             {
-                self.page = Page::Battery;
+                go = Some(Page::Battery);
             }
         });
+        if let Some(page) = go {
+            self.page = page;
+        }
     }
 
     fn average_fan_rpm(&self) -> f32 {
@@ -473,111 +434,4 @@ impl App {
             fans.iter().map(|f| f.value).sum::<f32>() / fans.len() as f32
         }
     }
-}
-
-// ---------------------------------------------------------------- helpers --
-
-/// Small glyph shown at the right edge of each power-mode tile.
-fn mode_icon(raw: &str) -> Icon {
-    match raw {
-        "low-power" | "quiet" => Icon::Moon,
-        "balanced" | "balanced-performance" => Icon::Waves,
-        "performance" => Icon::Rocket,
-        "max-power" => Icon::Bolt,
-        "custom" => Icon::Sliders,
-        _ => Icon::Gauge,
-    }
-}
-
-/// One telemetry card: header with a hex icon badge and the live percentage,
-/// a sparkline of the recent history, then three labelled values.
-#[allow(clippy::too_many_arguments)]
-fn telemetry_card(
-    ui: &mut Ui,
-    width: f32,
-    title: &str,
-    pct: f32,
-    color: Color32,
-    icon: Icon,
-    hist: &std::collections::VecDeque<f32>,
-    stats: [(&str, String); 3],
-) {
-    Frame::new()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-        .corner_radius(rad(RADIUS))
-        .inner_margin(Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width((width - 32.0).max(150.0));
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 9.0;
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                    let p = ui.painter();
-                    hex_badge(p, r.center(), 13.0, mix(CARD, color, 0.18), mix(CARD, color, 0.72));
-                    draw_icon(p, icon, r.center(), 6.2, color);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.add(egui::Label::new(RichText::new(title).font(font_semibold(13.5)).color(TEXT)));
-                        label(ui, "UTILISATION", 8.0, FAINT);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add(egui::Label::new(
-                            RichText::new(percent(pct)).font(font_bold(20.0)).color(color),
-                        ));
-                    });
-                });
-                ui.add_space(10.0);
-
-                let (plot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::hover());
-                let p = ui.painter();
-                p.rect_filled(plot, rad(8), BG);
-                p.rect_stroke(plot, rad(8), Stroke::new(1.0_f32, BORDER_SOFT), StrokeKind::Inside);
-                for i in 1..3 {
-                    let y = plot.top() + plot.height() * i as f32 / 3.0;
-                    p.line_segment(
-                        [Pos2::new(plot.left() + 7.0, y), Pos2::new(plot.right() - 7.0, y)],
-                        Stroke::new(1.0_f32, mix(BG, BORDER_SOFT, 0.55)),
-                    );
-                }
-                sparkline(p, plot.shrink2(Vec2::new(7.0, 6.0)), hist, 100.0, color);
-
-                ui.add_space(10.0);
-                let col_w = ui.available_width() / 3.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (name, value) in stats {
-                        ui.allocate_ui_with_layout(Vec2::new(col_w, 30.0), Layout::top_down(Align::LEFT), |ui| {
-                            ui.set_width(col_w);
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            label(ui, name, 8.0, FAINT);
-                            label(ui, value, 12.0, TEXT_SOFT);
-                        });
-                    }
-                });
-            });
-        });
-}
-
-/// Draws a small translucent pill and returns the horizontal space it used.
-fn hero_chip(p: &egui::Painter, x: f32, y: f32, text: &str, color: Color32, icon: Option<Icon>) -> f32 {
-    let font = FontId::proportional(11.0);
-    let text_w = p.layout_no_wrap(text.to_string(), font.clone(), color).size().x;
-    let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
-    let w = text_w + 22.0 + icon_w;
-    let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 24.0));
-    p.rect_filled(rect, rad(255), alpha(color, 26));
-    p.rect_stroke(
-        rect,
-        rad(255),
-        Stroke::new(1.0_f32, alpha(color, 70)),
-        egui::StrokeKind::Inside,
-    );
-    let mut tx = x + 11.0;
-    if let Some(i) = icon {
-        draw_icon(p, i, Pos2::new(tx + 3.0, y + 12.0), 5.0, color);
-        tx += 18.0;
-    }
-    paint_text_truncated(p, Pos2::new(tx, y + 12.0), Align2::LEFT_CENTER, text, font, color, text_w);
-    w + 8.0
 }

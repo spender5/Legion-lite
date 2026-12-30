@@ -1,14 +1,16 @@
 //! System page: hardware, software, driver state and diagnostics.
 
-use crate::app::{App, VERSION};
+use crate::app::{App, Page, VERSION};
 use crate::theme::*;
 use crate::widgets::*;
-use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, Align, Align2, Layout, Pos2, RichText, Sense, Stroke, Ui, Vec2};
 use legion_core::stats::format_uptime;
 use std::fmt::Write as _;
 
 impl App {
     pub(crate) fn page_system(&mut self, ui: &mut Ui) {
+        page_title(ui, "System", "Hardware, driver and diagnostics");
+        ui.add_space(8.0);
         self.system_header(ui);
         ui.add_space(14.0);
 
@@ -109,6 +111,12 @@ impl App {
                         kv_row(ui, key, value);
                     }
                 }
+                ui.add_space(8.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost_button(ui, "Open performance", Some(Icon::Gauge), true).clicked() {
+                        self.page = Page::Performance;
+                    }
+                });
             });
 
             let root = self.root;
@@ -151,7 +159,7 @@ impl App {
                     11.0,
                     MUTED,
                 );
-                ui.add_space(12.0);
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     if ghost_button(ui, "Reload", Some(Icon::Refresh), true).clicked() {
                         reload = true;
@@ -181,62 +189,87 @@ impl App {
         });
 
         ui.add_space(14.0);
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(12))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                section_header(ui, "Safety", None);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 14.0, alpha(ORANGE, 22));
-                    draw_icon(ui.painter(), Icon::Shield, rect.center(), 7.0, ORANGE);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(
-                                "All access goes through the kernel driver's sysfs interface; no \
-                                 embedded-controller commands are issued directly. Values are \
-                                 validated before they are written.",
-                            )
-                            .size(11.5)
-                            .color(TEXT_SOFT),
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            section_header(ui, "Safety", None);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                ui.painter().circle_filled(rect.center(), 14.0, alpha(ORANGE, 22));
+                draw_icon(ui.painter(), Icon::Shield, rect.center(), 7.0, ORANGE);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "All access goes through the kernel driver's sysfs interface; no \
+                             embedded-controller commands are issued directly. Values are \
+                             validated before they are written.",
                         )
-                        .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
-                });
+                        .size(11.5)
+                        .color(TEXT_SOFT),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Wrap),
+                );
             });
+        });
     }
 
     fn system_header(&mut self, ui: &mut Ui) {
         let mut about = false;
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::same(18))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(egui::Label::new(
-                            RichText::new(format!("Legion Lite {VERSION}"))
-                                .font(font_bold(19.0))
-                                .color(TEXT),
-                        ));
-                        label(ui, "Native Linux control center for Lenovo Legion laptops", 11.5, MUTED);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if accent_button(ui, "About", Some(Icon::Info), true).clicked() {
-                            about = true;
-                        }
-                        chip(ui, "GPL-2.0+", MUTED, None);
-                    });
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(62.0, 56.0), Sense::hover());
+                let p = ui.painter();
+                let c = rect.center();
+                // Subtle hexagon backdrop around the Legion mark.
+                p.add(egui::Shape::convex_polygon(
+                    hex_marker_points(c, 27.0),
+                    mix(CARD, ACCENT, 0.08),
+                    Stroke::new(1.0_f32, alpha(ACCENT, 90)),
+                ));
+                draw_legion_mark(p, c, 17.0, TEXT);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(
+                        RichText::new(format!("Legion Lite {VERSION}"))
+                            .font(font_bold(18.0))
+                            .color(TEXT),
+                    ));
+                    label(
+                        ui,
+                        "Native Linux control center for Lenovo Legion laptops \u{b7} GPL-2.0-or-later",
+                        11.0,
+                        MUTED,
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if accent_button(ui, "About", Some(Icon::Info), true).clicked() {
+                        about = true;
+                    }
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 30.0), Sense::hover());
+                    let p = ui.painter();
+                    p.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(rect.left(), rect.center().y),
+                            Pos2::new(rect.left() + 6.0, rect.top()),
+                            Pos2::new(rect.right() - 6.0, rect.top()),
+                            Pos2::new(rect.right(), rect.center().y),
+                            Pos2::new(rect.right() - 6.0, rect.bottom()),
+                            Pos2::new(rect.left() + 6.0, rect.bottom()),
+                        ],
+                        CARD_2,
+                        Stroke::new(1.0_f32, BORDER),
+                    ));
+                    p.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        format!("v{VERSION}"),
+                        font_semibold(10.0),
+                        ACCENT_BRIGHT,
+                    );
                 });
             });
+        });
         if about {
             self.show_about = true;
         }

@@ -8,20 +8,20 @@ use legion_core::stats::format_minutes;
 
 impl App {
     pub(crate) fn page_battery(&mut self, ui: &mut Ui) {
+        page_title(ui, "Battery", "Charge, health and conservation");
+        ui.add_space(8.0);
         let Some(b) = self.snap.battery.clone() else {
             self.no_battery(ui);
             return;
         };
         ui.set_width(ui.available_width());
 
-        // One card per section, stacked: side-by-side cards made the dense
-        // battery readouts collide when the window was not very wide.
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             section_header(
                 ui,
                 "Battery",
-                Some(&format!("{} · {}", b.name, if b.on_ac { "AC" } else { "DC" })),
+                Some(&format!("{} \u{b7} {}", b.name, if b.on_ac { "AC" } else { "DC" })),
             );
             ui.add_space(10.0);
             let cap = b.capacity.unwrap_or(0);
@@ -33,12 +33,12 @@ impl App {
                 GREEN
             };
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                ui.allocate_ui_with_layout(Vec2::new(170.0, 176.0), Layout::top_down(Align::Center), |ui| {
-                    ui.set_width(170.0);
+                ui.spacing_mut().item_spacing.x = 24.0;
+                ui.allocate_ui_with_layout(Vec2::new(164.0, 170.0), Layout::top_down(Align::Center), |ui| {
+                    ui.set_width(164.0);
                     ring_gauge(
                         ui,
-                        132.0,
+                        128.0,
                         cap as f32,
                         color,
                         Icon::Battery,
@@ -55,7 +55,7 @@ impl App {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.spacing_mut().item_spacing.y = 5.0;
                     let (big, small) = match b.time_remaining_min() {
                         Some(m) if b.charging() => (format_minutes(m), "until full".to_string()),
                         Some(m) => (format_minutes(m), "remaining".to_string()),
@@ -98,45 +98,33 @@ impl App {
                     );
                 });
             });
-            ui.add_space(8.0);
-            bar(ui, 10.0, cap as f32 / 100.0, color);
+            ui.add_space(10.0);
+            bar(ui, 8.0, cap as f32 / 100.0, color);
             ui.add_space(14.0);
-            // Key/value rows are stacked, not nested in columns, so values
-            // cannot paint on top of the neighbouring label.
-            kv_row(
+            divider(ui);
+            ui.add_space(10.0);
+            let draw = b.power_now_w.map(|w| format!("{w:.1} W")).unwrap_or_else(|| "—".into());
+            let volt = b.voltage_v.map(|v| format!("{v:.2} V")).unwrap_or_else(|| "—".into());
+            let energy_now = b.energy_now_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
+            let full = b.energy_full_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
+            let design = b.energy_design_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
+            let health = b.health_percent().map(|h| format!("{h:.0}%")).unwrap_or_else(|| "—".into());
+            let cycles = b.cycles.map(|c| c.to_string()).unwrap_or_else(|| "—".into());
+            ui.columns(2, |cols| {
+                kv_row(&mut cols[0], "Power draw", &draw);
+                kv_row(&mut cols[0], "Voltage", &volt);
+                kv_row(&mut cols[0], "Energy now", &energy_now);
+                kv_row(&mut cols[0], "Design capacity", &design);
+                kv_row(&mut cols[1], "Full charge", &full);
+                kv_row(&mut cols[1], "Health", &health);
+                kv_row(&mut cols[1], "Cycle count", &cycles);
+            });
+            ui.add_space(4.0);
+            label(
                 ui,
-                "Power draw",
-                &b.power_now_w.map(|w| format!("{w:.1} W")).unwrap_or_else(|| "—".into()),
-            );
-            kv_row(
-                ui,
-                "Voltage",
-                &b.voltage_v.map(|v| format!("{v:.2} V")).unwrap_or_else(|| "—".into()),
-            );
-            kv_row(
-                ui,
-                "Energy now",
-                &b.energy_now_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into()),
-            );
-            kv_row(
-                ui,
-                "Full charge",
-                &b.energy_full_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into()),
-            );
-            kv_row(
-                ui,
-                "Design capacity",
-                &b.energy_design_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into()),
-            );
-            kv_row(
-                ui,
-                "Health",
-                &b.health_percent().map(|h| format!("{h:.0}%")).unwrap_or_else(|| "—".into()),
-            );
-            kv_row(
-                ui,
-                "Cycle count",
-                &b.cycles.map(|c| c.to_string()).unwrap_or_else(|| "—".into()),
+                "Health is the full-charge capacity relative to the original design capacity.",
+                10.2,
+                FAINT,
             );
         });
 
@@ -178,24 +166,18 @@ impl App {
             }
             ui.add_space(14.0);
             let conservation = self.toggle_on("battery_conservation");
+            let tone = if conservation { GREEN } else { MUTED };
             Frame::new()
                 .fill(BG_2)
-                .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                .corner_radius(rad(10))
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(rad(RADIUS))
                 .inner_margin(Margin::symmetric(14, 12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                        ui.painter()
-                            .circle_filled(rect.center(), 14.0, alpha(if conservation { GREEN } else { MUTED }, 24));
-                        draw_icon(
-                            ui.painter(),
-                            Icon::Shield,
-                            rect.center(),
-                            7.0,
-                            if conservation { GREEN } else { MUTED },
-                        );
+                        ui.painter().circle_filled(rect.center(), 14.0, alpha(tone, 24));
+                        draw_icon(ui.painter(), Icon::Shield, rect.center(), 7.0, tone);
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 1.0;
@@ -224,13 +206,6 @@ impl App {
                         });
                     });
                 });
-            ui.add_space(10.0);
-            label(
-                ui,
-                "Health is the full-charge capacity relative to the original design capacity.",
-                10.5,
-                FAINT,
-            );
         });
 
         for (name, on) in flips {
@@ -239,30 +214,25 @@ impl App {
     }
 
     fn no_battery(&mut self, ui: &mut Ui) {
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::same(24))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 21.0, alpha(ORANGE, 22));
-                    draw_icon(ui.painter(), Icon::Battery, rect.center(), 10.0, ORANGE);
-                    ui.vertical(|ui| {
-                        ui.add(egui::Label::new(
-                            RichText::new("No battery detected").font(font_semibold(15.0)).color(TEXT),
-                        ));
-                        label_wrapped(
-                            ui,
-                            "This machine does not expose a battery through power_supply, or it \
-                                 is a desktop model.",
-                            11.5,
-                            MUTED,
-                        );
-                    });
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                ui.painter().circle_filled(rect.center(), 21.0, alpha(ORANGE, 22));
+                draw_icon(ui.painter(), Icon::Battery, rect.center(), 10.0, ORANGE);
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(
+                        RichText::new("No battery detected").font(font_semibold(15.0)).color(TEXT),
+                    ));
+                    label_wrapped(
+                        ui,
+                        "This machine does not expose a battery through power_supply, or it \
+                         is a desktop model.",
+                        11.5,
+                        MUTED,
+                    );
                 });
             });
+        });
     }
 }

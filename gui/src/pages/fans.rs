@@ -21,8 +21,8 @@ impl App {
         if self.snap.curves.is_empty() {
             Frame::new()
                 .fill(CARD)
-                .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                .corner_radius(rad(14))
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(rad(RADIUS))
                 .inner_margin(Margin::same(22))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -51,7 +51,7 @@ impl App {
             Frame::new()
                 .fill(alpha(YELLOW, 16))
                 .stroke(Stroke::new(1.0_f32, alpha(YELLOW, 70)))
-                .corner_radius(rad(12))
+                .corner_radius(rad(RADIUS))
                 .inner_margin(Margin::symmetric(16, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -95,9 +95,9 @@ impl App {
 
         Frame::new()
             .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+            .stroke(Stroke::new(1.0_f32, BORDER))
             .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::same(14))
+            .inner_margin(Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -148,9 +148,9 @@ impl App {
                 };
                 Frame::new()
                     .fill(CARD)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+                    .stroke(Stroke::new(1.0_f32, BORDER))
                     .corner_radius(rad(RADIUS))
-                    .inner_margin(Margin::same(14))
+                    .inner_margin(Margin::same(16))
                     .show(col, |ui| {
                         ui.set_width(ui.available_width());
                         section_header(ui, name, Some(if i == 0 { "CPU fan" } else { "GPU fan" }));
@@ -196,32 +196,27 @@ impl App {
         let unit = self.unit_label();
         let dirty = self.curves_dirty();
 
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(RADIUS))
-            .inner_margin(Margin::same(18))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                section_header(ui, "Fan curve", Some(&format!("{n} points · drag to edit · {unit}")));
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    curve_legend(ui, ACCENT, "Fan 1");
-                    curve_legend(ui, ACCENT_2, "Fan 2");
-                    if let Some(t) = self.cpu_temp() {
-                        curve_legend(ui, ORANGE, &format!("CPU {t:.0}\u{b0}C"));
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            section_header(ui, "Fan curve", Some(&format!("{n} points · drag to edit · {unit}")));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                curve_legend(ui, ACCENT, "Fan 1");
+                curve_legend(ui, ACCENT_2, "Fan 2");
+                if let Some(t) = self.cpu_temp() {
+                    curve_legend(ui, ORANGE, &format!("CPU {t:.0}\u{b0}C"));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if dirty {
+                        label(ui, "Not applied yet", 10.5, ORANGE);
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if dirty {
-                            label(ui, "Not applied yet", 10.5, ORANGE);
-                        }
-                    });
                 });
-                ui.add_space(6.0);
-                self.curve_graph(ui);
-                ui.add_space(10.0);
-                self.point_editor(ui);
             });
+            ui.add_space(6.0);
+            self.curve_graph(ui);
+            ui.add_space(10.0);
+            self.point_editor(ui);
+        });
     }
 
     fn curve_graph(&mut self, ui: &mut Ui) -> bool {
@@ -233,8 +228,8 @@ impl App {
             Pos2::new(rect.right() - 16.0, rect.bottom() - 26.0),
         );
         let p = ui.painter();
-        p.rect_filled(rect, rad(12), BG_2);
-        p.rect_stroke(rect, rad(12), Stroke::new(1.0_f32, BORDER_SOFT), StrokeKind::Inside);
+        p.rect_filled(rect, rad(RADIUS), BG_2);
+        p.rect_stroke(rect, rad(RADIUS), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
 
         // Grid and axis labels.
         for k in 0..=4 {
@@ -242,7 +237,7 @@ impl App {
             let y = pwm_y(plot, pwm);
             p.line_segment(
                 [Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)],
-                Stroke::new(1.0_f32, alpha(BORDER, 130)),
+                Stroke::new(1.0_f32, alpha(BORDER, 170)),
             );
             p.text(
                 Pos2::new(plot.left() - 8.0, y),
@@ -334,12 +329,27 @@ impl App {
             for (pi, sp) in screen.iter().enumerate() {
                 let is_sel = sel == Some((fi, pi));
                 let is_drag = drag == Some((fi, pi));
+                let r = if is_drag {
+                    8.5
+                } else if is_sel {
+                    8.0
+                } else {
+                    6.2
+                };
                 if is_sel {
-                    p.circle_filled(*sp, 8.0, alpha(color, 40));
-                    p.circle_stroke(*sp, 7.0, Stroke::new(1.5_f32, color));
+                    p.circle_filled(*sp, r + 5.0, alpha(color, 35));
                 }
-                p.circle_filled(*sp, if is_drag { 6.0 } else { 4.5 }, BG_2);
-                p.circle_filled(*sp, if is_drag { 4.5 } else { 3.2 }, color);
+                p.add(Shape::convex_polygon(
+                    hex_marker_points(*sp, r),
+                    if is_drag {
+                        lighten(color, 0.35)
+                    } else if is_sel {
+                        color
+                    } else {
+                        mix(BG_2, color, 0.4)
+                    },
+                    Stroke::new(if is_sel { 1.8_f32 } else { 1.3_f32 }, lighten(color, 0.15)),
+                ));
             }
         }
 
@@ -448,8 +458,8 @@ impl App {
 
         Frame::new()
             .fill(BG_2)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(10))
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .corner_radius(rad(RADIUS))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -498,12 +508,7 @@ impl App {
     // ------------------------------------------------------------ help card --
 
     fn help_card(&mut self, ui: &mut Ui) {
-        Frame::new()
-            .fill(CARD)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(rad(12))
-            .inner_margin(Margin::same(16))
-            .show(ui, |ui| {
+        card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 section_header(ui, "How the curve works", None);
                 ui.add_space(8.0);
