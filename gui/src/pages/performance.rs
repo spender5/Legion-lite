@@ -53,6 +53,7 @@ impl App {
 
         let gauge = ((ui.available_width() - 200.0) * 0.5).clamp(190.0, 250.0);
         let middle = (ui.available_width() - gauge * 2.0 - 20.0).max(150.0);
+        let (spin, _kick, _prog) = mode_motion(ui.ctx(), self.snap.profile.as_deref());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             dial_gauge(
@@ -76,7 +77,7 @@ impl App {
             // Three small Legion arcs.
             let arc_c = Pos2::new(c.x, c.y - 52.0);
             for i in 0..3 {
-                let start = i as f32 * std::f32::consts::TAU / 3.0 - 0.47;
+                let start = i as f32 * std::f32::consts::TAU / 3.0 - 0.47 + spin;
                 let pts: Vec<Pos2> = (0..=18)
                     .map(|n| {
                         let a = start + 1.93 * n as f32 / 18.0;

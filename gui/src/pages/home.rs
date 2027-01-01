@@ -60,6 +60,7 @@ impl App {
 
     fn home_cluster(&mut self, ui: &mut Ui) {
         let accent = ac();
+        let (spin, kick, prog) = mode_motion(ui.ctx(), self.snap.profile.as_deref());
         let cpu_target = self.live.cpu_pct.clamp(0.0, 100.0);
         let cpu_pct = ui
             .ctx()
@@ -103,9 +104,9 @@ impl App {
 
         let cy = rect.top() + h * 0.50;
         let r = (h * 0.34).clamp(84.0, 132.0);
-        let left_c = Pos2::new(rect.left() + w * 0.205, cy);
-        let right_c = Pos2::new(rect.left() + w * 0.795, cy);
-        let ram_c = Pos2::new(rect.center().x, cy);
+        let left_c = Pos2::new(rect.left() + w * 0.205 + kick, cy);
+        let right_c = Pos2::new(rect.left() + w * 0.795 + kick, cy);
+        let ram_c = Pos2::new(rect.center().x + kick, cy);
         let s = (r / 150.0).clamp(0.70, 1.05);
 
         // Connector hairlines between the dials and the RAM core.
@@ -152,7 +153,7 @@ impl App {
         // RAM core: three rotating Legion arcs, label, pill bar, capacity.
         let arc_c = Pos2::new(ram_c.x, cy - 76.0 * s);
         for i in 0..3 {
-            let start = i as f32 * std::f32::consts::TAU / 3.0 - 0.47;
+            let start = i as f32 * std::f32::consts::TAU / 3.0 - 0.47 + spin;
             let steps = 24;
             let pts: Vec<Pos2> = (0..=steps)
                 .map(|n| {
@@ -161,6 +162,17 @@ impl App {
                 })
                 .collect();
             p.add(egui::Shape::line(pts, egui::Stroke::new(6.5 * s, accent)));
+        }
+        // Expanding pulse emitted from the ring on every mode switch.
+        let pp = (prog * 1.7).clamp(0.0, 1.0);
+        if pp < 0.999 {
+            let pa = ((1.0 - pp) * 160.0) as u8;
+            p.circle_stroke(arc_c, 18.0 + pp * 72.0, egui::Stroke::new(2.2_f32, alpha(accent, pa)));
+            p.circle_stroke(
+                arc_c,
+                12.0 + pp * 46.0,
+                egui::Stroke::new(1.2_f32, alpha(accent, (pa as f32 * 0.55) as u8)),
+            );
         }
         p.text(
             Pos2::new(ram_c.x, cy - 30.0 * s),

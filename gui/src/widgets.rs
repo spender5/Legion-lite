@@ -1211,6 +1211,96 @@ pub fn lighting_theme_button(ui: &mut Ui, width: f32) -> Response {
     resp
 }
 
+// --------------------------------------------------------- mode motion --
+
+#[derive(Clone)]
+struct ModeMotionState {
+    key: String,
+    start: f64,
+    dur: f32,
+    turns: f32,
+    amp: f32,
+}
+
+impl Default for ModeMotionState {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            start: -100.0,
+            dur: 1.15,
+            turns: 2.0,
+            amp: 1.0,
+        }
+    }
+}
+
+std::thread_local! {
+    static MOTION_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a mode-switch spin/kick is currently playing (drives fast repaints).
+pub fn mode_motion_active() -> bool {
+    MOTION_ACTIVE.with(|c| c.get())
+}
+
+fn mode_index(key: &str) -> usize {
+    let m = key.to_ascii_lowercase();
+    if m.contains("quiet") || m.contains("low-power") || m.contains("power-saver") || m.contains("silent") {
+        0
+    } else if m.contains("max") || m.contains("extreme") {
+        3
+    } else if m.contains("performance") || m.contains("perf") {
+        2
+    } else if m.contains("custom") {
+        4
+    } else {
+        1 // balanced / intelligent
+    }
+}
+
+/// LOQVerse "Motion" transition. When the active power profile changes the
+/// Legion ring spins several turns and the cluster receives a short decaying
+/// kick. Returns `(spin radians, horizontal kick px)`.
+pub fn mode_motion(ctx: &egui::Context, profile: Option<&str>) -> (f32, f32, f32) {
+    let id = egui::Id::new("legion-mode-motion");
+    let now = ctx.input(|i| i.time);
+    let key = profile.unwrap_or("balanced").to_string();
+    let mut active = false;
+    let (spin, kick, prog) = ctx.data_mut(|d| {
+        let mut st = d.get_temp::<ModeMotionState>(id).unwrap_or_default();
+        if st.key != key {
+            let idx = mode_index(&key);
+            st.key = key;
+            st.start = now;
+            // Three-fold ring: integer turn counts land back on the same
+            // orientation while the in-between frames show the spin.
+            st.turns = [2.0_f32, 2.0, 3.0, 4.0, 3.0][idx];
+            st.dur = [1.15_f32, 1.15, 1.7, 2.0, 1.7][idx];
+            st.amp = [1.7_f32, 1.7, 3.2, 4.2, 2.8][idx];
+            d.insert_temp(id, st.clone());
+        }
+        let t = (now - st.start) as f32;
+        let p = (t / st.dur).clamp(0.0, 1.0);
+        let e = p * p * (3.0 - 2.0 * p);
+        if p < 1.0 {
+            active = true;
+        }
+        let spin = e * st.turns * TAU;
+        let kick = if t < 0.55 {
+            let env = 1.0 - t / 0.55;
+            (t * 58.0).sin() * 3.6 * env * st.amp
+        } else {
+            0.0
+        };
+        (spin, kick, p)
+    });
+    MOTION_ACTIVE.with(|c| c.set(active));
+    if active {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    (spin, kick, prog)
+}
+
 /// LOQVerse-style minute history line graph with 0/50/100 grid labels.
 pub fn history_graph(ui: &mut Ui, hist: &VecDeque<f32>, accent: Color32, title: &str, current: &str) {
     ui.horizontal(|ui| {

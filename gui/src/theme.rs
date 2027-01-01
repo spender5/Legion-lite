@@ -351,11 +351,34 @@ pub fn pill_frame(color: Color32) -> Frame {
 
 // Painting ---------------------------------------------------------------
 
-/// The LOQVerse canvas is pure black; the central panel already fills it.
-/// Kept as a named hook so pages keep calling it and any future texture has
-/// one place to live.
-pub fn paint_background(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, 0.0, BG);
+/// LOQVerse-style ambient mode glow: a dense vertex mesh with an exponential
+/// radial falloff, tinted by the active mode accent. Painted over the black
+/// canvas behind the instrument cluster and cards. `center_y` is the
+/// normalized height of the glow centre (0 = top, 1 = bottom).
+pub fn mode_glow(painter: &Painter, bounds: Rect, accent: Color32, center_y: f32) {
+    painter.rect_filled(bounds, 0.0, Color32::from_rgb(6, 7, 9));
+    const COLS: u32 = 40;
+    const ROWS: u32 = 24;
+    let stride = COLS + 1;
+    let mut mesh = Mesh::default();
+    for row in 0..=ROWS {
+        for col in 0..=COLS {
+            let x = col as f32 / COLS as f32;
+            let y = row as f32 / ROWS as f32;
+            let d = (x - 0.5).powi(2) * 7.0 + (y - center_y).powi(2) * 4.0;
+            let strength = 0.12 * (-d * 3.0).exp() + 0.045 * (-d).exp();
+            mesh.colored_vertex(
+                Pos2::new(bounds.min.x + bounds.width() * x, bounds.min.y + bounds.height() * y),
+                accent.gamma_multiply(strength),
+            );
+            if row > 0 && col > 0 {
+                let i = row * stride + col;
+                mesh.add_triangle(i - stride - 1, i - stride, i);
+                mesh.add_triangle(i - stride - 1, i, i - 1);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Smooth radial glow built from a triangle fan. Both colours should be

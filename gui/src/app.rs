@@ -888,6 +888,17 @@ impl eframe::App for App {
         set_accent(accent);
         apply_dynamic_style(ctx, accent);
 
+        // Page entrance fade (LOQVerse-style quick opacity rise).
+        let entrance_id = egui::Id::new("page-entrance");
+        let now = ctx.input(|i| i.time);
+        let entrance_active = ctx.data_mut(|d| match d.get_temp::<(Page, f64)>(entrance_id) {
+            Some((p, start)) if p == self.page => now - start < 0.26,
+            _ => {
+                d.insert_temp(entrance_id, (self.page, now));
+                true
+            }
+        });
+
         let nav_w = (ctx.screen_rect().width() * 0.155).clamp(168.0, 202.0);
         egui::SidePanel::left("nav")
             .exact_width(nav_w)
@@ -903,11 +914,21 @@ impl eframe::App for App {
                 bottom: 18,
             }))
             .show(ctx, |ui| {
-                paint_background(ui.painter(), ui.max_rect());
+                // Ambient mode-coloured glow behind the page content.
+                let glow_y = if self.page == Page::Home { 0.05 } else { 0.32 };
+                mode_glow(ui.painter(), ui.max_rect(), accent, glow_y);
                 egui::ScrollArea::vertical()
                     .id_salt(self.page.nav_label())
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        // Quick fade-in whenever the page changes.
+                        let t = ui.ctx().input(|i| i.time);
+                        let start = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<(Page, f64)>(entrance_id).map(|(_, s)| s).unwrap_or(t - 1.0));
+                        let ep = ((t - start) / 0.24).clamp(0.0, 1.0) as f32;
+                        let ep = ep * ep * (3.0 - 2.0 * ep);
+                        ui.set_opacity(0.30 + 0.70 * ep);
                         // Keep cards clear of the scrollbar.
                         ui.set_width(ui.available_width() - 12.0);
                         match self.page {
@@ -927,7 +948,8 @@ impl eframe::App for App {
         self.confirm_window(ctx);
         self.about_window(ctx);
 
-        let animating = self.toast.is_some() || self.writer.busy() || self.confirm.is_some();
+        let animating =
+            self.toast.is_some() || self.writer.busy() || self.confirm.is_some() || entrance_active || mode_motion_active();
         if animating {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
