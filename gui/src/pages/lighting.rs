@@ -19,8 +19,8 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 21.0, alpha(ACCENT, 22));
-                    draw_icon(ui.painter(), Icon::Light, rect.center(), 10.0, ACCENT);
+                    ui.painter().circle_filled(rect.center(), 21.0, alpha(ac(), 22));
+                    draw_icon(ui.painter(), Icon::Light, rect.center(), 10.0, ac());
                     ui.vertical(|ui| {
                         ui.add(egui::Label::new(
                             RichText::new("No controllable LEDs").font(font_semibold(15.0)).color(TEXT),
@@ -53,7 +53,7 @@ impl App {
                     } else {
                         0
                     };
-                    let color = if led.brightness == 0 { MUTED } else { ACCENT };
+                    let color = if led.brightness == 0 { MUTED } else { ac() };
                     chip(ui, format!("{} {}%", led.label, pct), color, Some(Icon::Light));
                 }
             });
@@ -97,7 +97,7 @@ impl App {
         }
         let mut draft = *self.led_draft.get(&id).unwrap_or(&led.brightness) as u32;
         let mut send: Option<u8> = None;
-        let accent = ACCENT;
+        let accent = ac();
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -336,7 +336,7 @@ fn lighting_preview(ui: &mut Ui, leds: &[Led]) {
             p.rect_filled(
                 Rect::from_center_size(Pos2::new(cx, io_y), Vec2::new(122.0 * s, 14.0 * s)),
                 rad(3),
-                alpha(ACCENT, (26.0 * f) as u8),
+                alpha(ac(), (26.0 * f) as u8),
             );
         }
     }

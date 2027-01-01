@@ -15,6 +15,7 @@ const T_MAX: f32 = 100.0;
 
 impl App {
     pub(crate) fn page_fans(&mut self, ui: &mut Ui) {
+        page_title(ui, "Fans", "Live speeds and firmware fan-curve editor");
         self.control_bar(ui);
         ui.add_space(12.0);
         self.notice(ui);
@@ -23,8 +24,8 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 19.0, alpha(ACCENT, 22));
-                    draw_icon(ui.painter(), Icon::Info, rect.center(), 9.0, ACCENT);
+                    ui.painter().circle_filled(rect.center(), 19.0, alpha(ac(), 22));
+                    draw_icon(ui.painter(), Icon::Info, rect.center(), 9.0, ac());
                     ui.vertical(|ui| {
                         ui.add(egui::Label::new(
                             RichText::new("No editable fan curves").font(font_semibold(14.0)).color(TEXT),
@@ -141,7 +142,7 @@ impl App {
                     section_header(ui, name, Some(if i == 0 { "CPU fan" } else { "GPU fan" }));
                     ui.add_space(8.0);
                     let max_text = if max > 0 { format!("max {max}") } else { "speed".to_string() };
-                    let color = if pct > 85.0 { RED } else { ACCENT };
+                    let color = if pct > 85.0 { RED } else { ac() };
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 18.0;
                         ui.allocate_ui_with_layout(Vec2::new(146.0, 164.0), Layout::top_down(Align::Center), |ui| {
@@ -186,7 +187,7 @@ impl App {
             section_header(ui, "Fan curve", Some(&format!("{n} points · drag to edit · {unit}")));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                curve_legend(ui, ACCENT, "Fan 1");
+                curve_legend(ui, ac(), "Fan 1");
                 curve_legend(ui, ACCENT_2, "Fan 2");
                 if let Some(t) = self.cpu_temp() {
                     curve_legend(ui, ORANGE, &format!("CPU {t:.0}\u{b0}C"));
@@ -276,7 +277,7 @@ impl App {
         let drag = self.drag_point;
         for fi in (0..self.snap.curves.len()).rev() {
             let curve = &self.snap.curves[fi];
-            let color = if fi == 0 { ACCENT } else { ACCENT_2 };
+            let color = if fi == 0 { ac() } else { ACCENT_2 };
             let mut pts: Vec<(f32, f32)> = curve
                 .points
                 .iter()
@@ -452,7 +453,7 @@ impl App {
                     chip(
                         ui,
                         format!("Fan {fan} · point {}", pi + 1),
-                        if fi == 0 { ACCENT } else { ACCENT_2 },
+                        if fi == 0 { ac() } else { ACCENT_2 },
                         Some(Icon::Fan),
                     );
                     ui.add_space(4.0);
@@ -513,8 +514,8 @@ impl App {
                 ] {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 11.0, alpha(ACCENT, 20));
-                        draw_icon(ui.painter(), icon, rect.center(), 6.0, ACCENT);
+                        ui.painter().circle_filled(rect.center(), 11.0, alpha(ac(), 20));
+                        draw_icon(ui.painter(), icon, rect.center(), 6.0, ac());
                         ui.add(
                             egui::Label::new(
                                 RichText::new(text).size(11.5).color(TEXT_SOFT),

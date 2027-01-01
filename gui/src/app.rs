@@ -4,7 +4,9 @@
 use crate::backend::{Job, JobKind, Writer};
 use crate::theme::*;
 use crate::widgets::*;
-use eframe::egui::{self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2,
+};
 use legion_core::stats::{self, Battery, CpuSampler, GpuInfo, GpuMonitor, GpuState, Memory, SystemInfo};
 use legion_core::{is_root, FanCurve, Led, Legion, Sensors, Toggle};
 use std::collections::VecDeque;
@@ -545,199 +547,155 @@ impl App {
     // --------------------------------------------------------------- chrome --
 
     fn sidebar(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        ui.add_space(14.0);
+        let w = ui.available_width();
+        let full = ui.max_rect();
+        let accent = ac();
+        let p = ui.painter().clone();
+        p.rect_filled(full, 0.0, SIDEBAR);
+        p.vline(full.right(), full.y_range(), Stroke::new(1.0_f32, BORDER_SOFT));
 
-        // Legion "O" brand mark.
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 62.0), Sense::hover());
-        let c = Pos2::new(rect.center().x, rect.top() + 24.0);
-        let p = ui.painter();
-        draw_legion_mark(p, c, 17.0, TEXT);
+        // Wordmark + accent tagline.
+        let brand = ui.allocate_exact_size(Vec2::new(w, 60.0), Sense::hover()).0;
+        let bp = |x: f32, y: f32| Pos2::new(brand.left() + x, brand.top() + y);
+        p.add(Shape::convex_polygon(
+            vec![bp(20.0, 40.0), bp(26.0, 22.0), bp(34.0, 22.0), bp(28.0, 40.0)],
+            accent,
+            Stroke::NONE,
+        ));
         p.text(
-            Pos2::new(rect.center().x, rect.top() + 52.0),
-            Align2::CENTER_CENTER,
-            "LEGION",
-            FontId::new(8.5, egui::FontFamily::Name("bold".into())),
-            MUTED,
+            Pos2::new(brand.left() + 44.0, brand.top() + 27.0),
+            Align2::LEFT_CENTER,
+            "LEGION LITE",
+            FontId::monospace(18.0),
+            TEXT,
         );
-        ui.add_space(10.0);
+        p.text(
+            Pos2::new(brand.left() + 45.0, brand.top() + 46.0),
+            Align2::LEFT_CENTER,
+            "LINUX  CONTROL",
+            FontId::monospace(8.5),
+            accent,
+        );
 
+        ui.add_space(12.0);
+
+        // Navigation rows.
         for page in Page::ALL {
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), Sense::click());
-            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (row, resp) = ui.allocate_exact_size(Vec2::new(w, 42.0), Sense::click());
+            let resp = resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(page.subtitle());
             let active = self.page == page;
             let hover = resp.hovered();
-            let p = ui.painter();
-            if hover && !active {
-                p.rect_filled(rect.shrink2(Vec2::new(6.0, 3.0)), rad(4), alpha(CARD, 160));
+            let ht = ui.ctx().animate_bool_with_time(resp.id.with("hover"), hover, 0.12);
+            let at = ui.ctx().animate_bool_with_time(resp.id.with("active"), active, 0.16);
+            let bg = row.shrink2(Vec2::new(8.0, 2.0));
+            if ht + at > 0.01 {
+                p.rect_filled(bg, rad(4), Color32::from_white_alpha((9.0 * ht + 6.0 * at) as u8));
+                p.rect_filled(bg, rad(4), accent.gamma_multiply(0.05 * at));
             }
-            if active {
-                // Vertical accent rail on the far left, as in Legion Space.
+            if at > 0.01 {
+                let rail_h = 22.0 * at;
                 p.rect_filled(
-                    Rect::from_min_size(
-                        Pos2::new(rect.left(), rect.top() + 13.0),
-                        Vec2::new(3.0, rect.height() - 26.0),
-                    ),
-                    rad(1),
-                    ACCENT,
-                );
-                p.rect_filled(rect.shrink2(Vec2::new(6.0, 3.0)), rad(4), alpha(ACCENT, 16));
-                hex_badge(
-                    p,
-                    Pos2::new(rect.center().x, rect.top() + 23.0),
-                    14.0,
-                    alpha(ACCENT, 26),
-                    alpha(ACCENT, 170),
+                    Rect::from_center_size(Pos2::new(row.left() + 11.0, row.center().y), Vec2::new(3.0, rail_h)),
+                    rad(2),
+                    accent,
                 );
             }
-            let color = if active {
-                ACCENT_BRIGHT
+            let icon_color = if active {
+                accent
             } else if hover {
-                TEXT
+                TEXT_SOFT
             } else {
                 MUTED
             };
-            draw_icon(
-                p,
-                page.icon(),
-                Pos2::new(rect.center().x, rect.top() + 23.0),
-                if active { 7.5 } else { 9.0 },
-                color,
-            );
+            draw_icon(&p, page.icon(), Pos2::new(row.left() + 29.0, row.center().y), 8.4, icon_color);
             p.text(
-                Pos2::new(rect.center().x, rect.top() + 46.0),
-                Align2::CENTER_CENTER,
+                Pos2::new(row.left() + 50.0, row.center().y),
+                Align2::LEFT_CENTER,
                 page.nav_label(),
                 if active {
-                    font_semibold(10.0)
+                    font_semibold(14.0)
                 } else {
-                    FontId::proportional(10.0)
+                    FontId::proportional(14.0)
                 },
-                if active { TEXT } else { color },
+                if active {
+                    TEXT
+                } else if hover {
+                    TEXT_SOFT
+                } else {
+                    MUTED
+                },
             );
             if resp.clicked() {
                 self.page = page;
             }
-            if resp.hovered() {
-                resp.clone().on_hover_text(page.subtitle());
-            }
         }
 
-        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-            ui.add_space(12.0);
-            label(ui, format!("v{VERSION}"), 9.0, FAINT);
-            ui.add_space(8.0);
-            let (battery, color) = self
-                .snap
-                .battery
-                .as_ref()
-                .and_then(|b| b.capacity)
-                .map(|c| (format!("{c}%"), if c <= 20 { RED } else { GREEN }))
-                .unwrap_or_else(|| ("--".into(), FAINT));
-            // Paint the battery and driver rows manually so they stay centred
-            // in the narrow sidebar at every window size.
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
-            let p = ui.painter();
-            let font = FontId::proportional(9.5);
-            let tw = p.layout_no_wrap(battery.clone(), font.clone(), color).size().x;
-            let total = 18.0 + tw;
-            let x = rect.center().x - total * 0.5;
-            draw_icon(p, Icon::Battery, Pos2::new(x + 6.0, rect.center().y), 5.0, color);
-            paint_text_truncated(
-                p,
-                Pos2::new(x + 18.0, rect.center().y),
+        // Footer: power/driver status and global actions.
+        let mut reload = false;
+        let mut open_system = false;
+        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new(format!("v{VERSION}")).font(FontId::monospace(9.5)).color(FAINT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(10.0);
+                    if icon_button(ui, Icon::Settings, 28.0, "System & diagnostics").clicked() {
+                        open_system = true;
+                    }
+                    if icon_button(ui, Icon::Refresh, 28.0, "Reload hardware state").clicked() {
+                        reload = true;
+                    }
+                    if self.writer.busy() {
+                        ui.add_space(6.0);
+                        ui.add(egui::Spinner::new().size(15.0).color(accent));
+                    }
+                });
+            });
+            ui.add_space(9.0);
+            let (driver_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 15.0), Sense::hover());
+            let driver_ok = self.snap.module_loaded;
+            let dc = if driver_ok { GREEN } else { ORANGE };
+            let ddot = Pos2::new(driver_rect.left() + 21.0, driver_rect.center().y);
+            ui.painter().circle_filled(ddot, 3.0, dc);
+            ui.painter().text(
+                ddot + Vec2::new(11.0, 0.0),
                 Align2::LEFT_CENTER,
-                &battery,
-                font,
-                color,
-                tw + 2.0,
-            );
-            ui.add_space(8.0);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
-            let p = ui.painter();
-            let dot_color = if self.snap.module_loaded { GREEN } else { ORANGE };
-            let text = if self.snap.module_loaded { "driver" } else { "no driver" };
-            let font = FontId::proportional(9.0);
-            let tw = p
-                .layout_no_wrap(
-                    text.to_string(),
-                    font.clone(),
-                    if self.snap.module_loaded { MUTED } else { ORANGE },
-                )
-                .size()
-                .x;
-            let total = 12.0 + tw;
-            let x = rect.center().x - total * 0.5;
-            let c = Pos2::new(x + 5.0, rect.center().y);
-            p.circle_filled(c, 3.5, dot_color);
-            if self.snap.module_loaded {
-                p.circle_stroke(c, 6.5, Stroke::new(1.0_f32, alpha(GREEN, 80)));
-            }
-            paint_text_truncated(
-                p,
-                Pos2::new(x + 15.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                text,
-                font,
-                if self.snap.module_loaded { MUTED } else { ORANGE },
-                tw + 2.0,
-            );
-        });
-    }
-
-    fn topbar(&mut self, ui: &mut Ui) {
-        let mode_accent = mode_color(self.snap.profile.as_deref());
-        // Reserve a bounded block for the machine identity so a long DMI model
-        // name can never push the status chips off the right edge.
-        let left_w = (ui.available_width() * 0.50).clamp(220.0, 540.0);
-        ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(Vec2::new(left_w, 42.0), Layout::top_down(Align::LEFT), |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add(
-                    egui::Label::new(RichText::new(&self.snap.system.model).font(font_bold(17.5)).color(TEXT))
-                        .wrap_mode(egui::TextWrapMode::Truncate),
-                );
-                let driver = if self.snap.module_loaded {
+                if driver_ok {
                     "legion_laptop active"
                 } else {
-                    "legion_laptop not loaded"
-                };
-                label(ui, format!("{} mode  \u{b7}  {driver}", self.mode_label()), 10.8, MUTED);
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if icon_button(ui, Icon::Settings, 32.0, "System and diagnostics").clicked() {
-                    self.page = Page::System;
-                }
-                if icon_button(ui, Icon::Refresh, 32.0, "Reload hardware state").clicked() {
-                    self.reload_all();
-                    self.refresh_live();
-                    self.toast("Hardware state reloaded", ToastKind::Info);
-                }
-                if ghost_button(ui, "Details", None, true).clicked() {
-                    self.page = Page::System;
-                }
-                if let Some(b) = &self.snap.battery {
-                    if let Some(cap) = b.capacity {
-                        chip(
-                            ui,
-                            format!("{cap}%"),
-                            if cap <= 20 { RED } else { GREEN },
-                            Some(Icon::Battery),
-                        );
-                    }
-                    if b.on_ac {
-                        chip(ui, "AC", ACCENT_2, Some(Icon::Plug));
-                    }
-                }
-                if let Some(t) = self.cpu_temp() {
-                    chip(ui, format!("{t:.0}\u{b0}C"), temp_color(t), Some(Icon::Temp));
-                }
-                if self.writer.busy() {
-                    ui.add(egui::Spinner::new().size(16.0).color(mode_accent));
-                }
-            });
+                    "driver unavailable"
+                },
+                FontId::proportional(10.0),
+                if driver_ok { MUTED } else { ORANGE },
+            );
+            ui.add_space(5.0);
+            let (power_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+            let (power_text, power_color) = match &self.snap.battery {
+                Some(b) if b.on_ac => ("AC connected".to_string(), GREEN),
+                Some(_) => ("On battery".to_string(), MUTED),
+                None => ("Power unavailable".to_string(), FAINT),
+            };
+            let pdot = Pos2::new(power_rect.left() + 21.0, power_rect.center().y);
+            ui.painter().circle_filled(pdot, 3.2, power_color);
+            ui.painter().text(
+                pdot + Vec2::new(11.0, 0.0),
+                Align2::LEFT_CENTER,
+                power_text,
+                FontId::proportional(11.5),
+                MUTED,
+            );
         });
+        if reload {
+            self.reload_all();
+            self.refresh_live();
+            self.toast("Hardware state reloaded", ToastKind::Info);
+        }
+        if open_system {
+            self.page = Page::System;
+        }
     }
 
     fn confirm_window(&mut self, ctx: &egui::Context) {
@@ -920,37 +878,30 @@ impl eframe::App for App {
             }
         }
 
-        // Keep global selection highlights in sync with the active power mode.
-        let accent = mode_color(self.snap.profile.as_deref());
-        ctx.style_mut(|style| {
-            style.visuals.selection.bg_fill = alpha(accent, 70);
-            style.visuals.selection.stroke = Stroke::new(1.0_f32, accent);
-        });
+        // The whole interface accent follows the active firmware mode and
+        // glides between colours when Fn+Q (or a click) changes it.
+        let target = mode_color(self.snap.profile.as_deref());
+        let ar = ctx.animate_value_with_time(egui::Id::new("accent-r"), target.r() as f32, 0.45);
+        let ag = ctx.animate_value_with_time(egui::Id::new("accent-g"), target.g() as f32, 0.45);
+        let ab = ctx.animate_value_with_time(egui::Id::new("accent-b"), target.b() as f32, 0.45);
+        let accent = Color32::from_rgb(ar.round() as u8, ag.round() as u8, ab.round() as u8);
+        set_accent(accent);
+        apply_dynamic_style(ctx, accent);
 
+        let nav_w = (ctx.screen_rect().width() * 0.155).clamp(168.0, 202.0);
         egui::SidePanel::left("nav")
-            .exact_width(86.0)
+            .exact_width(nav_w)
             .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).stroke(Stroke::new(1.0_f32, BORDER_SOFT)))
+            .frame(Frame::new().fill(SIDEBAR))
             .show(ctx, |ui| self.sidebar(ui));
 
-        egui::TopBottomPanel::top("topbar")
-            .exact_height(64.0)
-            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(24, 10)))
-            .show(ctx, |ui| {
-                paint_background(ui.painter(), ui.max_rect());
-                self.topbar(ui);
-                let line_y = ui.max_rect().bottom() + 10.0;
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(ui.max_rect().left() - 24.0, line_y),
-                        Pos2::new(ui.max_rect().right() + 24.0, line_y),
-                    ],
-                    Stroke::new(1.0_f32, BORDER_SOFT),
-                );
-            });
-
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(24, 16)))
+            .frame(Frame::new().fill(BG).inner_margin(Margin {
+                left: 22,
+                right: 18,
+                top: 16,
+                bottom: 18,
+            }))
             .show(ctx, |ui| {
                 paint_background(ui.painter(), ui.max_rect());
                 egui::ScrollArea::vertical()
@@ -958,7 +909,7 @@ impl eframe::App for App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // Keep cards clear of the scrollbar.
-                        ui.set_width(ui.available_width() - 14.0);
+                        ui.set_width(ui.available_width() - 12.0);
                         match self.page {
                             Page::Home => self.page_home(ui),
                             Page::Performance => self.page_performance(ui),

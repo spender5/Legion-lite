@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::theme::*;
 use crate::widgets::*;
-use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, Align, FontId, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
 use legion_core::stats::format_minutes;
 
 impl App {
@@ -56,16 +56,28 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 5.0;
-                    let (big, small) = match b.time_remaining_min() {
-                        Some(m) if b.charging() => (format_minutes(m), "until full".to_string()),
-                        Some(m) => (format_minutes(m), "remaining".to_string()),
-                        None => ("—".into(), "time estimate".into()),
-                    };
-                    ui.add(
-                        egui::Label::new(RichText::new(big).font(font_bold(28.0)).color(TEXT))
-                            .wrap_mode(egui::TextWrapMode::Truncate),
-                    );
-                    label(ui, small, 11.0, MUTED);
+                    match b.time_remaining_min() {
+                        Some(m) => {
+                            let (big, small) = if b.charging() {
+                                (format_minutes(m), "until full")
+                            } else {
+                                (format_minutes(m), "remaining")
+                            };
+                            ui.add(
+                                egui::Label::new(RichText::new(big).font(FontId::monospace(30.0)).color(TEXT))
+                                    .wrap_mode(egui::TextWrapMode::Truncate),
+                            );
+                            label(ui, small, 11.0, MUTED);
+                        }
+                        None => {
+                            let headline = if b.on_ac { "Plugged in" } else { "On battery" };
+                            ui.add(
+                                egui::Label::new(RichText::new(headline).font(FontId::monospace(25.0)).color(TEXT))
+                                    .wrap_mode(egui::TextWrapMode::Truncate),
+                            );
+                            label(ui, "time estimate unavailable", 11.0, MUTED);
+                        }
+                    }
                     ui.add_space(2.0);
                     chip(
                         ui,
@@ -100,33 +112,48 @@ impl App {
             });
             ui.add_space(10.0);
             bar(ui, 8.0, cap as f32 / 100.0, color);
-            ui.add_space(14.0);
-            divider(ui);
-            ui.add_space(10.0);
-            let draw = b.power_now_w.map(|w| format!("{w:.1} W")).unwrap_or_else(|| "—".into());
-            let volt = b.voltage_v.map(|v| format!("{v:.2} V")).unwrap_or_else(|| "—".into());
-            let energy_now = b.energy_now_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
-            let full = b.energy_full_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
-            let design = b.energy_design_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
-            let health = b.health_percent().map(|h| format!("{h:.0}%")).unwrap_or_else(|| "—".into());
-            let cycles = b.cycles.map(|c| c.to_string()).unwrap_or_else(|| "—".into());
-            ui.columns(2, |cols| {
-                kv_row(&mut cols[0], "Power draw", &draw);
-                kv_row(&mut cols[0], "Voltage", &volt);
-                kv_row(&mut cols[0], "Energy now", &energy_now);
-                kv_row(&mut cols[0], "Design capacity", &design);
-                kv_row(&mut cols[1], "Full charge", &full);
-                kv_row(&mut cols[1], "Health", &health);
-                kv_row(&mut cols[1], "Cycle count", &cycles);
-            });
-            ui.add_space(4.0);
-            label(
-                ui,
-                "Health is the full-charge capacity relative to the original design capacity.",
-                10.2,
-                FAINT,
-            );
         });
+
+        ui.add_space(14.0);
+
+        let draw = b.power_now_w.map(|w| format!("{w:.1} W")).unwrap_or_else(|| "—".into());
+        let volt = b.voltage_v.map(|v| format!("{v:.2} V")).unwrap_or_else(|| "—".into());
+        let energy_now = b.energy_now_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
+        let full = b.energy_full_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
+        let design = b.energy_design_wh.map(|v| format!("{v:.1} Wh")).unwrap_or_else(|| "—".into());
+        let health = b.health_percent().map(|h| format!("{h:.0}%")).unwrap_or_else(|| "—".into());
+        let cycles = b.cycles.map(|c| c.to_string()).unwrap_or_else(|| "—".into());
+        ui.columns(2, |cols| {
+            card_frame().show(&mut cols[0], |ui| {
+                ui.set_width(ui.available_width());
+                section_header(ui, "Live readings", None);
+                ui.add_space(8.0);
+                kv_row(ui, "Power draw", &draw);
+                ui.add_space(5.0);
+                kv_row(ui, "Voltage", &volt);
+                ui.add_space(5.0);
+                kv_row(ui, "Energy now", &energy_now);
+            });
+            card_frame().show(&mut cols[1], |ui| {
+                ui.set_width(ui.available_width());
+                section_header(ui, "Capacity & lifespan", None);
+                ui.add_space(8.0);
+                kv_row(ui, "Full charge", &full);
+                ui.add_space(5.0);
+                kv_row(ui, "Design capacity", &design);
+                ui.add_space(5.0);
+                kv_row(ui, "Health", &health);
+                ui.add_space(5.0);
+                kv_row(ui, "Cycle count", &cycles);
+            });
+        });
+        ui.add_space(6.0);
+        label(
+            ui,
+            "Health is the full-charge capacity relative to the original design capacity.",
+            10.2,
+            FAINT,
+        );
 
         ui.add_space(16.0);
 

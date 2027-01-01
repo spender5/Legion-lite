@@ -12,6 +12,7 @@ use legion_core::stats::GpuState;
 
 impl App {
     pub(crate) fn page_performance(&mut self, ui: &mut Ui) {
+        page_title(ui, "Performance", "Thermal modes, fans and GPU working mode");
         self.dial_section(ui);
         ui.add_space(14.0);
         self.mode_tabs(ui);
@@ -46,12 +47,12 @@ impl App {
         };
         let mem = self.live.mem;
         let mem_pct = mem.map(|m| m.percent()).unwrap_or(0.0);
-        let mem_text = mem
-            .map(|m| format!("RAM  {}  {:.1}GB", percent(mem_pct), m.used_gib))
-            .unwrap_or_else(|| "RAM  --".into());
+        let mem_gb = mem
+            .map(|m| format!("{:.1} / {:.1} GiB", m.used_gib, m.total_gib))
+            .unwrap_or_else(|| "\u{2014}".into());
 
-        let gauge = ((ui.available_width() - 220.0) * 0.5).clamp(200.0, 260.0);
-        let middle = (ui.available_width() - gauge * 2.0 - 20.0).max(160.0);
+        let gauge = ((ui.available_width() - 200.0) * 0.5).clamp(190.0, 250.0);
+        let middle = (ui.available_width() - gauge * 2.0 - 20.0).max(150.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             dial_gauge(
@@ -64,39 +65,53 @@ impl App {
                     sub: &cpu_clock,
                     temp: cpu_t,
                     fan_rpm: cpu_fan,
-                    color: ACCENT,
+                    color: ac(),
                 },
             );
-            // RAM bar between the two dials.
+            // Compact RAM core between the two dials.
             let (rect, _) = ui.allocate_exact_size(Vec2::new(middle, gauge), Sense::hover());
             let p = ui.painter();
-            let track = Rect::from_center_size(rect.center(), Vec2::new(middle - 24.0, 12.0));
-            p.rect_stroke(
-                track.expand(6.0),
-                rad(3),
-                Stroke::new(1.0_f32, BORDER_STRONG),
+            let c = rect.center();
+            let accent = ac();
+            // Three small Legion arcs.
+            let arc_c = Pos2::new(c.x, c.y - 52.0);
+            for i in 0..3 {
+                let start = i as f32 * std::f32::consts::TAU / 3.0 - 0.47;
+                let pts: Vec<Pos2> = (0..=18)
+                    .map(|n| {
+                        let a = start + 1.93 * n as f32 / 18.0;
+                        arc_c + Vec2::angled(a) * 13.0
+                    })
+                    .collect();
+                p.add(Shape::line(pts, Stroke::new(4.5_f32, accent)));
+            }
+            p.text(
+                Pos2::new(c.x, c.y - 18.0),
+                Align2::CENTER_CENTER,
+                format!("RAM {mem_pct:.0}%"),
+                FontId::monospace(17.0),
+                TEXT,
+            );
+            let bar_w = (middle - 30.0).clamp(110.0, 200.0);
+            let bar = Rect::from_center_size(Pos2::new(c.x, c.y + 6.0), Vec2::new(bar_w, 14.0));
+            p.rect(
+                bar,
+                rad(7),
+                Color32::from_black_alpha(155),
+                Stroke::new(1.0_f32, MUTED),
                 StrokeKind::Inside,
             );
-            p.rect_filled(track, rad(6), TRACK);
-            let frac = (mem_pct / 100.0).clamp(0.0, 1.0);
-            let fill = Rect::from_min_size(track.min, Vec2::new(track.width() * frac, track.height()));
-            p.rect_filled(fill, rad(6), ACCENT);
-            let x = fill.right();
-            p.add(Shape::convex_polygon(
-                vec![
-                    Pos2::new(x - 4.0, track.top() - 14.0),
-                    Pos2::new(x + 4.0, track.top() - 14.0),
-                    Pos2::new(x, track.top() - 8.0),
-                ],
-                TEXT,
-                Stroke::NONE,
-            ));
+            if mem_pct > 0.0 {
+                let mut fill = bar.shrink(3.0);
+                fill.max.x = fill.left() + fill.width() * (mem_pct / 100.0).clamp(0.0, 1.0);
+                p.rect_filled(fill, rad(5), Color32::from_gray(193));
+            }
             p.text(
-                Pos2::new(rect.center().x, track.bottom() + 28.0),
+                Pos2::new(c.x, c.y + 28.0),
                 Align2::CENTER_CENTER,
-                mem_text,
-                font_semibold(14.0),
-                TEXT_SOFT,
+                mem_gb,
+                FontId::monospace(11.5),
+                MUTED,
             );
             dial_gauge(
                 ui,
@@ -108,7 +123,7 @@ impl App {
                     sub: &gpu_clock,
                     temp: gpu_t,
                     fan_rpm: gpu_fan,
-                    color: ACCENT,
+                    color: ac(),
                 },
             );
         });
@@ -118,10 +133,7 @@ impl App {
         let options: Vec<(String, String)> = self
             .profile_choices()
             .into_iter()
-            .map(|raw| {
-                let name = tab_label(&raw);
-                (raw, name)
-            })
+            .map(|raw| (raw.clone(), pretty_mode(&raw)))
             .collect();
         if let Some(raw) = segmented_select(ui, ui.available_width(), &options, self.snap.profile.as_deref()) {
             self.ask_profile(raw);
@@ -147,26 +159,25 @@ impl App {
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let left = (ui.available_width() - 250.0).max(240.0);
             ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(Vec2::new(left, 96.0), Layout::top_down(Align::LEFT), |ui| {
-                    ui.set_width(left);
-                    ui.add(egui::Label::new(
-                        RichText::new("Lighting Profile").font(font_semibold(14.0)).color(TEXT),
-                    ));
-                    divider(ui);
-                    ui.horizontal(|ui| {
-                        label(ui, format!("{} brightness", led.label), 12.0, TEXT_SOFT);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            label(ui, format!("{}%", draft * 100 / max), 12.0, TEXT);
-                        });
-                    });
-                    let (resp, changed) = hex_slider(ui, &mut draft, max, ACCENT);
-                    send = (changed && !resp.dragged()) || resp.drag_stopped();
+                ui.add(egui::Label::new(
+                    RichText::new("Lighting Profile").font(font_semibold(14.0)).color(TEXT),
+                ));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost_button(ui, "Open lighting", Some(Icon::Light), true).clicked() {
+                        open = true;
+                    }
                 });
-                ui.add_space(16.0);
-                open = lighting_theme_button(ui, ui.available_width()).clicked();
             });
+            divider(ui);
+            ui.horizontal(|ui| {
+                label(ui, format!("{} brightness", led.label), 12.0, TEXT_SOFT);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    label(ui, format!("{}%", draft * 100 / max), 12.0, TEXT);
+                });
+            });
+            let (resp, changed) = hex_slider(ui, &mut draft, max, ac());
+            send = (changed && !resp.dragged()) || resp.drag_stopped();
         });
 
         self.led_draft.insert(led.id.clone(), draft as u8);
@@ -263,7 +274,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                draw_icon(ui.painter(), Icon::Display, rect.center(), 7.0, ACCENT);
+                draw_icon(ui.painter(), Icon::Display, rect.center(), 7.0, ac());
                 ui.add(egui::Label::new(
                     RichText::new("GPU Working Mode").font(font_semibold(13.0)).color(TEXT),
                 ));
@@ -301,7 +312,7 @@ impl App {
                 let hover = resp.hovered();
                 let p = ui.painter();
                 let fill = if selected {
-                    mix(CARD, ACCENT, 0.16)
+                    mix(CARD, ac(), 0.16)
                 } else if hover {
                     CARD_HOVER
                 } else {
@@ -314,9 +325,9 @@ impl App {
                     Stroke::new(
                         if selected { 1.2_f32 } else { 1.0_f32 },
                         if selected {
-                            alpha(ACCENT, 170)
+                            alpha(ac(), 170)
                         } else if hover {
-                            mix(BORDER, ACCENT, 0.4)
+                            mix(BORDER, ac(), 0.4)
                         } else {
                             BORDER_SOFT
                         },
@@ -465,10 +476,3 @@ impl App {
 // ---------------------------------------------------------------- helpers --
 
 const MIXED_MUTED: Color32 = Color32::from_rgb(156, 177, 198);
-
-fn tab_label(raw: &str) -> String {
-    match raw {
-        "balanced" => "Balance".into(),
-        other => pretty_mode(other),
-    }
-}

@@ -1,46 +1,238 @@
-//! Dashboard: Legion Space-style home banner, quick access cards, live CPU /
-//! RAM / GPU telemetry, the power-mode selector and lighting / GPU summaries.
+//! Home dashboard: LOQVerse-style instrument cluster (CPU/GPU dials flanking
+//! the RAM core), the sliding power-mode bar, live usage graphs, quick
+//! navigation cards and the lighting / GPU-mode summaries.
 
 use crate::app::{App, Page};
 use crate::theme::*;
 use crate::widgets::*;
-use eframe::egui::{Align, Align2, Color32, Layout, Sense, Ui, Vec2};
+use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, Pos2, Sense, Ui, Vec2};
 use legion_core::stats::GpuState;
 
 impl App {
     pub(crate) fn page_home(&mut self, ui: &mut Ui) {
-        self.hero(ui);
+        self.home_status(ui);
+        ui.add_space(12.0);
+        self.home_cluster(ui);
         ui.add_space(14.0);
+        self.home_mode_bar(ui);
+        ui.add_space(16.0);
+        self.home_graphs(ui);
+        ui.add_space(16.0);
         self.notice(ui);
         self.quick_access(ui);
         ui.add_space(16.0);
-        self.frequently_used(ui);
+        self.home_bottom(ui);
     }
 
-    // ----------------------------------------------------------------- hero --
+    // ------------------------------------------------------------ status --
 
-    fn hero(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 160.0), Sense::hover());
+    fn home_status(&mut self, ui: &mut Ui) {
+        let w = ui.available_width();
+        let model = self.snap.system.model.clone();
+        let known = self.snap.profile.is_some();
+        let mode = self.mode_label().to_uppercase();
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(Vec2::new(w * 0.58, 22.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(model).font(FontId::monospace(14.5)).color(MUTED))
+                        .wrap_mode(egui::TextWrapMode::Truncate),
+                );
+            });
+            ui.allocate_ui_with_layout(Vec2::new(w * 0.42, 22.0), Layout::right_to_left(Align::Center), |ui| {
+                let text = if known {
+                    format!("LIVE   /   {mode}")
+                } else {
+                    "LIVE   /   MODE UNAVAILABLE".to_string()
+                };
+                ui.add(
+                    egui::Label::new(egui::RichText::new(text).font(FontId::monospace(11.5)).color(if known {
+                        ac()
+                    } else {
+                        MUTED
+                    }))
+                    .wrap_mode(egui::TextWrapMode::Truncate),
+                );
+            });
+        });
+    }
+
+    // ----------------------------------------------------------- cluster --
+
+    fn home_cluster(&mut self, ui: &mut Ui) {
+        let accent = ac();
+        let cpu_target = self.live.cpu_pct.clamp(0.0, 100.0);
+        let cpu_pct = ui
+            .ctx()
+            .animate_value_with_time(egui::Id::new("home-cpu-pct"), cpu_target, 0.45);
+        let cpu_t = self.cpu_temp();
+        let cpu_clock = self
+            .live
+            .cpu_freq
+            .map(|f| format!("{f:.2} GHZ"))
+            .unwrap_or_else(|| "\u{2014}".into());
+
+        let (gpu_target, gpu_clock, gpu_value) = match &self.live.gpu {
+            GpuState::Active(g) => (
+                g.util.clamp(0.0, 100.0),
+                g.clock_mhz
+                    .map(|c| format!("{:.2} GHZ", c / 1000.0))
+                    .unwrap_or_else(|| "\u{2014}".into()),
+                format!("{:.0}%", g.util.clamp(0.0, 100.0)),
+            ),
+            GpuState::Asleep => (0.0, "SUSPENDED".into(), "SLEEP".into()),
+            GpuState::Unknown => (0.0, "NO DATA".into(), "\u{2014}".into()),
+        };
+        let gpu_pct = ui
+            .ctx()
+            .animate_value_with_time(egui::Id::new("home-gpu-pct"), gpu_target, 0.45);
+        let gpu_t = self.gpu_temp();
+
+        let mem = self.live.mem;
+        let mem_pct = mem.map(|m| m.percent()).unwrap_or(0.0);
+        let mem_used = mem.map(|m| m.used_gib);
+        let mem_total = mem.map(|m| m.total_gib);
+
+        let fans: Vec<f32> = self.live.sensors.fans.iter().map(|f| f.value).collect();
+        let fan1 = fans.first().copied();
+        let fan2 = fans.get(1).copied().or(fan1);
+
+        let w = ui.available_width();
+        let h = (w * 0.335).clamp(286.0, 372.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
         let p = ui.painter().with_clip_rect(rect);
-        hero_stripes(&p, rect);
-        hex_badge(&p, rect.center(), 68.0, alpha(ACCENT, 22), alpha(ACCENT_2, 70));
+
+        let cy = rect.top() + h * 0.50;
+        let r = (h * 0.34).clamp(84.0, 132.0);
+        let left_c = Pos2::new(rect.left() + w * 0.205, cy);
+        let right_c = Pos2::new(rect.left() + w * 0.795, cy);
+        let ram_c = Pos2::new(rect.center().x, cy);
+        let s = (r / 150.0).clamp(0.70, 1.05);
+
+        // Connector hairlines between the dials and the RAM core.
+        let pill_w = 216.0 * s;
+        for (c, side) in [(left_c, 1.0_f32), (right_c, -1.0_f32)] {
+            let x0 = c.x + side * r * 1.02;
+            let x1 = ram_c.x - side * (pill_w * 0.5 + 8.0);
+            p.line_segment(
+                [Pos2::new(x0, cy), Pos2::new(x1, cy)],
+                egui::Stroke::new(1.0_f32, Color32::from_white_alpha(16)),
+            );
+            p.circle_filled(Pos2::new(x0, cy), 2.6, Color32::from_gray(103));
+        }
+
+        // CPU / GPU dials.
+        lv_dial(
+            &p,
+            left_c,
+            r,
+            cpu_pct,
+            &format!("{cpu_pct:.0}%"),
+            "CPU",
+            cpu_t,
+            &cpu_clock,
+            accent,
+        );
+        lv_dial(&p, right_c, r, gpu_pct, &gpu_value, "GPU", gpu_t, &gpu_clock, accent);
+
+        // Fan RPM captions under the dials.
+        for (c, rpm) in [(left_c, fan1), (right_c, fan2)] {
+            let text = rpm
+                .filter(|v| *v > 0.0)
+                .map(|v| format!("{v:.0} RPM"))
+                .unwrap_or_else(|| "FAN \u{2014}".into());
+            p.text(
+                Pos2::new(c.x, cy + r + 21.0),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::monospace(12.0),
+                MUTED,
+            );
+        }
+
+        // RAM core: three rotating Legion arcs, label, pill bar, capacity.
+        let arc_c = Pos2::new(ram_c.x, cy - 76.0 * s);
+        for i in 0..3 {
+            let start = i as f32 * std::f32::consts::TAU / 3.0 - 0.47;
+            let steps = 24;
+            let pts: Vec<Pos2> = (0..=steps)
+                .map(|n| {
+                    let a = start + 1.93 * n as f32 / steps as f32;
+                    arc_c + Vec2::angled(a) * (18.0 * s)
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, egui::Stroke::new(6.5 * s, accent)));
+        }
         p.text(
-            rect.center(),
+            Pos2::new(ram_c.x, cy - 30.0 * s),
             Align2::CENTER_CENTER,
-            "Welcome To Legion Lite",
-            font_bold((rect.width() * 0.034).clamp(24.0, 34.0)),
-            Color32::WHITE,
+            format!("RAM {mem_pct:.0}%"),
+            FontId::monospace((22.0 * s).clamp(14.0, 20.0)),
+            TEXT,
+        );
+        let bar = egui::Rect::from_center_size(Pos2::new(ram_c.x, cy + 4.0 * s), Vec2::new(pill_w, 24.0 * s));
+        p.rect(
+            bar,
+            egui::CornerRadius::same((12.0 * s) as u8),
+            Color32::from_black_alpha(155),
+            egui::Stroke::new(1.0_f32, MUTED),
+            egui::StrokeKind::Inside,
+        );
+        if mem_pct > 0.0 {
+            let mut fill = bar.shrink(4.0 * s);
+            fill.max.x = fill.left() + fill.width() * (mem_pct / 100.0).clamp(0.0, 1.0);
+            p.rect_filled(fill, egui::CornerRadius::same((9.0 * s) as u8), Color32::from_gray(193));
+        }
+        let gib = match (mem_used, mem_total) {
+            (Some(u), Some(t)) => format!("{u:.1} / {t:.1} GiB"),
+            _ => "\u{2014} GiB".to_string(),
+        };
+        p.text(
+            Pos2::new(ram_c.x, cy + 30.0 * s),
+            Align2::CENTER_CENTER,
+            gib,
+            FontId::monospace((13.0 * s).clamp(10.0, 13.0)),
+            MUTED,
         );
     }
 
-    // ----------------------------------------------------------- quick access --
+    // -------------------------------------------------------- mode bar --
+
+    fn home_mode_bar(&mut self, ui: &mut Ui) {
+        let options: Vec<(String, String)> = self
+            .profile_choices()
+            .into_iter()
+            .map(|raw| (raw.clone(), pretty_mode(&raw)))
+            .collect();
+        let current = self.snap.profile.clone();
+        if let Some(raw) = segmented_select(ui, ui.available_width(), &options, current.as_deref()) {
+            self.ask_profile(raw);
+        }
+    }
+
+    // ---------------------------------------------------------- graphs --
+
+    fn home_graphs(&self, ui: &mut Ui) {
+        let accent = ac();
+        let cpu_now = format!("{:.0}%", self.live.cpu_pct.clamp(0.0, 100.0));
+        let gpu_now = match &self.live.gpu {
+            GpuState::Active(g) => format!("{:.0}%", g.util.clamp(0.0, 100.0)),
+            GpuState::Asleep => "SLEEP".into(),
+            GpuState::Unknown => "\u{2014}".into(),
+        };
+        ui.columns(2, |cols| {
+            history_graph(&mut cols[0], &self.live.cpu_hist, accent, "CPU usage / 90 s", &cpu_now);
+            history_graph(&mut cols[1], &self.live.gpu_hist, accent, "GPU usage / 90 s", &gpu_now);
+        });
+    }
+
+    // ---------------------------------------------------- quick access --
 
     fn quick_access(&mut self, ui: &mut Ui) {
         section_header(ui, "Quick Access", None);
-        ui.add_space(24.0);
+        ui.add_space(12.0);
         let gap = 12.0;
-        let w = ((ui.available_width() - gap * 3.0) / 4.0).max(140.0);
+        let w = ((ui.available_width() - gap * 3.0) / 4.0).max(150.0);
+        let accent = ac();
         let avg = self.average_fan_rpm();
         let mode = self.mode_label();
         let zones = self.snap.leds.len();
@@ -51,7 +243,7 @@ impl App {
                     if b.on_ac {
                         "Connected to AC".to_string()
                     } else {
-                        "Running on battery".to_string()
+                        "On battery".to_string()
                     },
                 ),
                 None => ("--".into(), "No battery data".to_string()),
@@ -61,7 +253,7 @@ impl App {
         let mut go: Option<Page> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if feature_card(ui, w, Icon::Gauge, "Performance", &format!("{mode} mode"), ACCENT).clicked() {
+            if feature_card(ui, w, Icon::Gauge, "Performance", &format!("{mode} mode"), accent).clicked() {
                 go = Some(Page::Performance);
             }
             let fans_sub = if avg > 0.0 {
@@ -69,15 +261,15 @@ impl App {
             } else {
                 "Curves and sensors".to_string()
             };
-            if feature_card(ui, w, Icon::Fan, "Fans", &fans_sub, ACCENT_2).clicked() {
+            if feature_card(ui, w, Icon::Fan, "Fans", &fans_sub, accent).clicked() {
                 go = Some(Page::Fans);
             }
             let zones_sub = match zones {
                 0 => "No LED zones".to_string(),
-                1 => "1 controllable zone".to_string(),
-                n => format!("{n} controllable zones"),
+                1 => "1 brightness zone".to_string(),
+                n => format!("{n} brightness zones"),
             };
-            if feature_card(ui, w, Icon::Light, "Lighting", &zones_sub, ACCENT).clicked() {
+            if feature_card(ui, w, Icon::Light, "Lighting", &zones_sub, accent).clicked() {
                 go = Some(Page::Lighting);
             }
             if feature_card(
@@ -86,7 +278,7 @@ impl App {
                 Icon::Battery,
                 "Battery care",
                 &format!("{bat} \u{b7} {bat_sub}"),
-                ACCENT,
+                GREEN,
             )
             .clicked()
             {
@@ -98,116 +290,16 @@ impl App {
         }
     }
 
-    // -------------------------------------------------------- frequently used --
+    // ---------------------------------------------------------- bottom --
 
-    fn frequently_used(&mut self, ui: &mut Ui) {
-        let cpu_pct = self.live.cpu_pct.clamp(0.0, 100.0);
-        let cpu_clock = self
-            .live
-            .cpu_freq
-            .map(|f| format!("{f:.2} GHZ"))
-            .unwrap_or_else(|| "\u{2014}".into());
-        let cpu_t = self.cpu_temp();
-        let gpu_t = self.gpu_temp();
-        let avg_fan = self.average_fan_rpm();
-        let (gpu_pct, gpu_clock, gpu_value) = match &self.live.gpu {
-            GpuState::Active(g) => (
-                g.util.clamp(0.0, 100.0),
-                g.clock_mhz
-                    .map(|c| format!("{:.2} GHZ", c / 1000.0))
-                    .unwrap_or_else(|| "\u{2014}".into()),
-                percent(g.util),
-            ),
-            GpuState::Asleep => (0.0, "SUSPENDED".into(), "--".into()),
-            GpuState::Unknown => (0.0, "NO DATA".into(), "--".into()),
-        };
-        let mem = self.live.mem;
-        let mem_pct = mem.map(|m| m.percent()).unwrap_or(0.0);
-        let mem_used = mem
-            .map(|m| format!("{:.1} / {:.1} GB", m.used_gib, m.total_gib))
-            .unwrap_or_else(|| "\u{2014}".into());
-        let mem_avail = mem.map(|m| format!("{:.1} GB free", m.available_gib())).unwrap_or_default();
-        let temp_fan = |t: Option<f32>| {
-            let t = t.map(|t| format!("{t:.0}\u{b0}C")).unwrap_or_else(|| "--".into());
-            if avg_fan > 0.0 {
-                format!("{t}  \u{b7}  {avg_fan:.0} RPM")
-            } else {
-                t
+    fn home_bottom(&mut self, ui: &mut Ui) {
+        ui.columns(2, |cols| {
+            let w = cols[0].available_width();
+            if lighting_theme_button(&mut cols[0], w).clicked() {
+                self.page = Page::Lighting;
             }
-        };
-        let cpu_line = temp_fan(cpu_t);
-        let gpu_line = temp_fan(gpu_t);
-        let _ = gpu_value;
-        let choices = self.profile_choices();
-        let current = self.snap.profile.clone();
-        let options: Vec<(String, String)> = choices
-            .iter()
-            .map(|raw| {
-                let name = if raw == "balanced" {
-                    "Balance".into()
-                } else {
-                    pretty_mode(raw)
-                };
-                (raw.clone(), name)
-            })
-            .collect();
-        let mut pick: Option<String> = None;
-        let mut open_lighting = false;
-
-        section_header(ui, "Frequently Used", None);
-        ui.add_space(8.0);
-        let side = 240.0;
-        let left = (ui.available_width() - side - 14.0).max(480.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            ui.allocate_ui_with_layout(Vec2::new(left, 170.0), Layout::top_down(Align::LEFT), |ui| {
-                ui.set_width(left);
-                card_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let w = (ui.available_width() - 16.0) / 3.0;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        for dial in [
-                            MiniDial {
-                                pct: cpu_pct,
-                                label: "CPU",
-                                line1: &cpu_clock,
-                                line2: &cpu_line,
-                            },
-                            MiniDial {
-                                pct: mem_pct,
-                                label: "RAM",
-                                line1: &mem_used,
-                                line2: &mem_avail,
-                            },
-                            MiniDial {
-                                pct: gpu_pct,
-                                label: "GPU",
-                                line1: &gpu_clock,
-                                line2: &gpu_line,
-                            },
-                        ] {
-                            mini_hex(ui, w, &dial);
-                        }
-                    });
-                    ui.add_space(10.0);
-                    pick = segmented_select(ui, ui.available_width(), &options, current.as_deref());
-                });
-            });
-            ui.vertical(|ui| {
-                ui.set_width(ui.available_width());
-                open_lighting = lighting_theme_button(ui, ui.available_width()).clicked();
-                ui.add_space(8.0);
-                self.gpu_mode_card(ui, true);
-            });
+            self.gpu_mode_card(&mut cols[1], true);
         });
-
-        if let Some(raw) = pick {
-            self.ask_profile(raw);
-        }
-        if open_lighting {
-            self.page = Page::Lighting;
-        }
     }
 
     fn average_fan_rpm(&self) -> f32 {

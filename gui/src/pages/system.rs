@@ -224,8 +224,8 @@ impl App {
                 // Subtle hexagon backdrop around the Legion mark.
                 p.add(egui::Shape::convex_polygon(
                     hex_marker_points(c, 27.0),
-                    mix(CARD, ACCENT, 0.08),
-                    Stroke::new(1.0_f32, alpha(ACCENT, 90)),
+                    mix(CARD, ac(), 0.08),
+                    Stroke::new(1.0_f32, alpha(ac(), 90)),
                 ));
                 draw_legion_mark(p, c, 17.0, TEXT);
                 ui.vertical(|ui| {
