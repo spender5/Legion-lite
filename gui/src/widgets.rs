@@ -78,7 +78,6 @@ pub enum Icon {
     Battery,
     Keyboard,
     Settings,
-    Cpu,
     Gpu,
     Memory,
     Temp,
@@ -105,12 +104,13 @@ pub enum Icon {
     Dot,
     Search,
     Lock,
-    Wrench,
     Thermometer,
     Waves,
     ArrowUp,
     ArrowDown,
     Sparkle,
+    Dashboard,
+    Fullscreen,
 }
 
 fn pt(c: Pos2, s: f32, x: f32, y: f32) -> Pos2 {
@@ -214,18 +214,6 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color
                     ],
                     Stroke::new(st.width * 1.2, color),
                 );
-            }
-        }
-        Icon::Cpu => {
-            let r = Rect::from_center_size(c, Vec2::splat(s * 1.15));
-            p.rect_stroke(r, rad(3), st, StrokeKind::Middle);
-            p.rect_stroke(r.shrink(s * 0.2), rad(2), st, StrokeKind::Middle);
-            for k in 0..3 {
-                let o = (k as f32 - 1.0) * s * 0.32;
-                p.line_segment([Pos2::new(r.left() - s * 0.2, c.y + o), Pos2::new(r.left(), c.y + o)], st);
-                p.line_segment([Pos2::new(r.right(), c.y + o), Pos2::new(r.right() + s * 0.2, c.y + o)], st);
-                p.line_segment([Pos2::new(c.x + o, r.top() - s * 0.2), Pos2::new(c.x + o, r.top())], st);
-                p.line_segment([Pos2::new(c.x + o, r.bottom()), Pos2::new(c.x + o, r.bottom() + s * 0.2)], st);
             }
         }
         Icon::Gpu => {
@@ -512,10 +500,6 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color
             }
             p.add(Shape::line(pts, st));
         }
-        Icon::Wrench => {
-            p.circle_stroke(Pos2::new(c.x - s * 0.45, c.y - s * 0.45), s * 0.32, st);
-            line(p, c, s, &[(-0.2, -0.2), (0.7, 0.7)], Stroke::new(st.width * 1.2, color));
-        }
         Icon::Waves => {
             for k in 0..3 {
                 let y = c.y + (k as f32 - 1.0) * s * 0.45;
@@ -540,6 +524,28 @@ pub fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, color: Color
             line(p, c, s, &[(-0.9, 0.0), (0.9, 0.0)], st);
             line(p, c, s, &[(-0.55, -0.55), (0.55, 0.55)], Stroke::new(st.width * 0.7, color));
             line(p, c, s, &[(0.55, -0.55), (-0.55, 0.55)], Stroke::new(st.width * 0.7, color));
+        }
+        Icon::Dashboard => {
+            // Three ascending bars, like LOQVerse's Dashboard nav glyph.
+            line(p, c, s, &[(-0.62, 0.0), (-0.62, 0.72)], Stroke::new(st.width * 1.6, color));
+            line(p, c, s, &[(0.0, 0.0), (0.0, -0.35)], Stroke::new(st.width * 1.6, color));
+            line(p, c, s, &[(0.62, 0.0), (0.62, -0.72)], Stroke::new(st.width * 1.6, color));
+            line(p, c, s, &[(-0.85, 0.82), (0.85, 0.82)], Stroke::new(st.width * 0.8, color));
+        }
+        Icon::Fullscreen => {
+            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                line(
+                    p,
+                    c,
+                    s,
+                    &[
+                        (sx * 0.85, sy * 0.35),
+                        (sx * 0.85, sy * 0.85),
+                        (sx * 0.35, sy * 0.85),
+                    ],
+                    st,
+                );
+            }
         }
     }
 }
@@ -1116,7 +1122,7 @@ pub fn lv_dial(p: &Painter, c: Pos2, r: f32, pct: f32, value: &str, name: &str, 
         p.text(
             c + Vec2::new(0.0, 55.0 * k),
             Align2::CENTER_CENTER,
-            format!("{t:.0}\u{b0}C"),
+            fmt_temp(t),
             FontId::monospace((20.0 * k).clamp(10.0, 14.0)),
             accent,
         );
@@ -1262,6 +1268,10 @@ fn mode_index(key: &str) -> usize {
 /// Legion ring spins several turns and the cluster receives a short decaying
 /// kick. Returns `(spin radians, horizontal kick px)`.
 pub fn mode_motion(ctx: &egui::Context, profile: Option<&str>) -> (f32, f32, f32) {
+    if reduced_motion() {
+        MOTION_ACTIVE.with(|c| c.set(false));
+        return (0.0, 0.0, 1.0);
+    }
     let id = egui::Id::new("legion-mode-motion");
     let now = ctx.input(|i| i.time);
     let key = profile.unwrap_or("balanced").to_string();
@@ -1299,6 +1309,27 @@ pub fn mode_motion(ctx: &egui::Context, profile: Option<&str>) -> (f32, f32, f32
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
     (spin, kick, prog)
+}
+
+/// Record `profile` as the last profile the mode motion has already
+/// played for, so the generic spin/kick does not replay when the profile
+/// change was user-initiated (the engine-start pulse replaces it there).
+/// External changes (Fn+Q) still animate, as before.
+pub fn mark_mode_motion_seen(ctx: &egui::Context, profile: &str) {
+    let id = egui::Id::new("legion-mode-motion");
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            id,
+            ModeMotionState {
+                key: profile.to_string(),
+                start: now - 10.0,
+                dur: 1.0,
+                turns: 0.0,
+                amp: 0.0,
+            },
+        );
+    });
 }
 
 /// LOQVerse-style minute history line graph with 0/50/100 grid labels.
@@ -1702,4 +1733,116 @@ pub fn feature_card(ui: &mut Ui, width: f32, icon_: Icon, title: &str, sub: &str
         tw,
     );
     resp
+}
+
+// ---------------------------------------------------------- keyboard board --
+
+/// Full keyboard preview adapted from LOQVerse's `keyboard/board.rs` deck
+/// geometry (GPL-3.0; see README credits). Linux `legion_laptop` exposes a
+/// single white-backlight brightness rather than per-zone RGB, so every key
+/// is lit with `ink` scaled by the real brightness fraction `frac` — no
+/// colours are invented. The numpad section is skipped when the deck is
+/// narrow; `frac == 0` draws an unlit board.
+pub fn paint_keyboard_board(p: &Painter, rect: Rect, frac: f32, ink: Color32) {
+    let frac = frac.clamp(0.0, 1.0);
+    let k = (rect.width() / 1014.0).min(rect.height() / 335.0);
+    if k <= 0.0 {
+        return;
+    }
+    let base = rect.center() - Vec2::new(507.0, 167.5) * k;
+    let at = |x: f32, y: f32| base + Vec2::new(x, y) * k;
+    let frame = Rect::from_min_size(base, Vec2::new(1014.0, 335.0) * k);
+    let lit = ink.gamma_multiply(0.25 + 0.75 * frac);
+    if frac > 0.0 {
+        p.rect_filled(frame.expand(10.0 * k), rad(16), ink.gamma_multiply(0.05 * frac));
+        p.rect_filled(frame.expand(20.0 * k), rad(20), ink.gamma_multiply(0.02 * frac));
+    }
+    p.rect_filled(frame, rad(13), Color32::from_gray(14));
+    p.rect_stroke(frame, rad(13), Stroke::new(k.max(0.8), Color32::from_gray(53)), StrokeKind::Inside);
+
+    let key = |p: &Painter, x: f32, y: f32, w: f32, h: f32, label: &str| {
+        let r = Rect::from_min_size(at(x + 2.4, y + 2.4), Vec2::new(w - 4.8, h - 4.8) * k);
+        if frac > 0.0 {
+            p.rect_filled(r.expand(2.0 * k), rad(6), lit.gamma_multiply(0.22));
+        }
+        p.rect_filled(r.translate(Vec2::new(0.0, 1.6 * k)), rad(5), Color32::from_gray(16));
+        p.rect_stroke(
+            r,
+            rad(5),
+            Stroke::new(1.1 * k, if frac > 0.0 { lit.gamma_multiply(0.55) } else { Color32::from_gray(48) }),
+            StrokeKind::Inside,
+        );
+        if label == "Space" {
+            if frac > 0.0 {
+                p.rect_filled(
+                    Rect::from_center_size(r.center(), Vec2::new(75.0, 1.6) * k),
+                    1.0,
+                    lit,
+                );
+            }
+        } else {
+            let size = if h < 37.0 || label.len() > 3 { 11.5 } else if label.len() > 1 { 13.0 } else { 16.0 };
+            let ink_col = if frac <= 0.0 {
+                Color32::from_gray(92)
+            } else {
+                lighten(lit, 0.1 + 0.35 * frac)
+            };
+            p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional((size * k).max(5.0)), ink_col);
+        }
+    };
+
+    for (i, label) in [
+        "Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "Ins",
+        "PrtSc", "Del", "Home", "End", "PgUp", "PgDn",
+    ]
+    .iter()
+    .enumerate()
+    {
+        key(p, 12.0 + 49.5 * i as f32, 9.0, 49.5, 33.0, label);
+    }
+    let unit = 49.5;
+    let rows = [
+        "` 1 2 3 4 5 6 7 8 9 0 - = Backspace:2.5",
+        r"Tab:1.5 Q W E R T Y U I O P [ ] \:2",
+        "Caps:1.8 A S D F G H J K L ; ' Enter:2.7",
+        "Shift:2.3 Z X C V B N M , . / Shift:3.2",
+        "Ctrl:1.2 Fn Win Alt:1.2 Space:4.45 Alt Ctrl Menu",
+    ];
+    for (row, line) in rows.iter().enumerate() {
+        let mut x = 12.0;
+        for item in line.split_whitespace() {
+            let (label, width) = item
+                .split_once(':')
+                .map_or((item, 1.0), |(s, w)| (s, w.parse::<f32>().unwrap_or(1.0)));
+            key(p, x, 45.0 + row as f32 * 50.0, width * unit, 50.0, label);
+            x += width * unit;
+        }
+    }
+    for (i, label) in ["\u{2190}", "\u{2193}", "\u{2192}"].iter().enumerate() {
+        key(p, 600.0 + i as f32 * unit, 284.0, unit, 44.0, label);
+    }
+    key(p, 600.0 + unit, 243.0, unit, 41.0, "\u{2191}");
+    for (row, labels) in [
+        ["Num", "/", "*", "\u{2212}"],
+        ["7", "8", "9", "+"],
+        ["4", "5", "6", ""],
+        ["1", "2", "3", "Enter"],
+        ["0", "", ".", ""],
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (col, &s) in labels.iter().enumerate() {
+            if !s.is_empty() {
+                key(
+                    p,
+                    784.0 + col as f32 * 54.5,
+                    45.0 + row as f32 * 50.0,
+                    if s == "0" { 109.0 } else { 54.5 },
+                    if matches!(s, "+" | "Enter") { 100.0 } else { 50.0 },
+                    s,
+                );
+            }
+        }
+    }
 }

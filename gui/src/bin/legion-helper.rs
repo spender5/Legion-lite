@@ -207,11 +207,13 @@ fn validate_value(path: &Path, value: &str) -> Result<String, String> {
     let number: i64 = value.parse().map_err(|_| format!("'{value}' is not an integer"))?;
 
     let (min, max) = if name == "brightness" {
+        // LED brightness caps at 255 and panels can go higher (e.g. 800);
+        // the sibling max_brightness is the real limit either way.
         let max = fs::read_to_string(path.with_file_name("max_brightness"))
             .ok()
             .and_then(|s| s.trim().parse::<i64>().ok())
             .unwrap_or(255)
-            .clamp(0, 255);
+            .clamp(0, 65535);
         (0, max)
     } else if let Some((kind, _, _)) = curve_name(name) {
         if kind == "pwm" {

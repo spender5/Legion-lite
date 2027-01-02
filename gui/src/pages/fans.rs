@@ -15,7 +15,7 @@ const T_MAX: f32 = 100.0;
 
 impl App {
     pub(crate) fn page_fans(&mut self, ui: &mut Ui) {
-        page_title(ui, "Fans", "Live speeds and firmware fan-curve editor");
+        page_title(ui, "Power & fans", "Live speeds and firmware fan-curve editor");
         self.control_bar(ui);
         ui.add_space(12.0);
         self.notice(ui);

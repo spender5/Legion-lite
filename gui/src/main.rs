@@ -7,6 +7,7 @@
 mod app;
 mod backend;
 mod pages;
+mod settings;
 mod theme;
 mod widgets;
 
@@ -44,8 +45,9 @@ USAGE:
 OPTIONS:
     -h, --help             Print this help and exit
     -V, --version          Print the version and exit
-        --page <PAGE>      Start on a page: home, performance, fans,
-                           battery, lighting, system
+        --page <PAGE>      Start on a page: home, dashboard, performance,
+                           fans, keyboard, battery, display, settings
+                           (lighting also accepted)
 
 ENVIRONMENT:
     LEGION_LITE_PAGE       Same as --page";

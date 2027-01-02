@@ -2,6 +2,7 @@
 //! top bar, toasts, dialogs).
 
 use crate::backend::{Job, JobKind, Writer};
+use crate::settings::Prefs;
 use crate::theme::*;
 use crate::widgets::*;
 use eframe::egui::{
@@ -14,72 +15,116 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const POLL: Duration = Duration::from_millis(1000);
 const SLOW_POLL: Duration = Duration::from_millis(5000);
 const HISTORY: usize = 90;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Home,
+    Dashboard,
     Performance,
     Fans,
+    Keyboard,
     Battery,
-    Lighting,
-    System,
+    Display,
+    Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 8] = [
         Page::Home,
+        Page::Dashboard,
         Page::Performance,
         Page::Fans,
+        Page::Keyboard,
         Page::Battery,
-        Page::Lighting,
-        Page::System,
+        Page::Display,
+        Page::Settings,
     ];
+
+    /// Stable lowercase key used by `--page`, `LEGION_LITE_PAGE` and the
+    /// persisted start-page preference.
+    pub fn key(self) -> &'static str {
+        match self {
+            Page::Home => "home",
+            Page::Dashboard => "dashboard",
+            Page::Performance => "performance",
+            Page::Fans => "fans",
+            Page::Keyboard => "keyboard",
+            Page::Battery => "battery",
+            Page::Display => "display",
+            Page::Settings => "settings",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Page> {
+        // `lighting` is a pre-rename key, accepted so old scripts keep
+        // working. Unknown keys (including the removed diagnostics/cpu
+        // pages) return None, so saved preferences fall back to Home.
+        let p = match s.trim().to_ascii_lowercase().as_str() {
+            "home" => Page::Home,
+            "dashboard" => Page::Dashboard,
+            "performance" | "power" => Page::Performance,
+            "fans" => Page::Fans,
+            "keyboard" | "lighting" => Page::Keyboard,
+            "battery" => Page::Battery,
+            "display" => Page::Display,
+            "settings" => Page::Settings,
+            _ => return None,
+        };
+        Some(p)
+    }
 
     pub fn subtitle(self) -> &'static str {
         match self {
             Page::Home => "Live overview of your Legion",
+            Page::Dashboard => "Detailed live sensor readings",
             Page::Performance => "Power modes and thermal limits",
             Page::Fans => "Tune the firmware fan curves",
+            Page::Keyboard => "Keyboard and chassis lighting",
             Page::Battery => "Charge, health and conservation",
-            Page::Lighting => "Keyboard and chassis lighting",
-            Page::System => "Hardware, driver and diagnostics",
+            Page::Display => "Panel, brightness and GPU modes",
+            Page::Settings => "Preferences and appearance",
         }
     }
 
     pub fn icon(self) -> Icon {
         match self {
             Page::Home => Icon::Home,
+            Page::Dashboard => Icon::Dashboard,
             Page::Performance => Icon::Gauge,
             Page::Fans => Icon::Fan,
+            Page::Keyboard => Icon::Keyboard,
             Page::Battery => Icon::Battery,
-            Page::Lighting => Icon::Light,
-            Page::System => Icon::Settings,
+            Page::Display => Icon::Display,
+            Page::Settings => Icon::Settings,
         }
     }
 
     pub fn nav_label(self) -> &'static str {
         match self {
             Page::Home => "Home",
+            Page::Dashboard => "Dashboard",
             Page::Performance => "Performance",
-            Page::Fans => "Fans",
+            Page::Fans => "Power & fans",
+            Page::Keyboard => "Keyboard",
             Page::Battery => "Battery",
-            Page::Lighting => "Lighting",
-            Page::System => "System",
+            Page::Display => "Display",
+            Page::Settings => "Settings",
         }
     }
 
-    /// Keyboard shortcut (Ctrl+1 … Ctrl+6) for quick navigation.
+    /// Keyboard shortcut (Ctrl+1 … Ctrl+8) for quick navigation.
     pub fn shortcut_key(self) -> egui::Key {
         match self {
             Page::Home => egui::Key::Num1,
-            Page::Performance => egui::Key::Num2,
-            Page::Fans => egui::Key::Num3,
-            Page::Battery => egui::Key::Num4,
-            Page::Lighting => egui::Key::Num5,
-            Page::System => egui::Key::Num6,
+            Page::Dashboard => egui::Key::Num2,
+            Page::Performance => egui::Key::Num3,
+            Page::Fans => egui::Key::Num4,
+            Page::Keyboard => egui::Key::Num5,
+            Page::Battery => egui::Key::Num6,
+            Page::Display => egui::Key::Num7,
+            Page::Settings => egui::Key::Num8,
         }
     }
 }
@@ -105,6 +150,36 @@ pub struct Snapshot {
     pub limits: Vec<(String, String)>,
     pub gpu_mode: Option<u32>,
     pub gpu_mode_support: Option<u32>,
+    pub backlights: Vec<legion_core::stats::Backlight>,
+    pub connectors: Vec<legion_core::stats::Connector>,
+}
+
+/// Session statistics for one power sensor (LOQVerse's Power page table):
+/// current reading plus min/max/average since the page was opened.
+#[derive(Clone)]
+pub struct PowerStat {
+    pub label: String,
+    pub current: Option<f32>,
+    pub low: f32,
+    pub high: f32,
+    pub sum: f64,
+    pub count: u64,
+}
+
+impl PowerStat {
+    pub fn record(&mut self, w: f32) {
+        if !w.is_finite() {
+            return;
+        }
+        self.current = Some(w);
+        self.low = self.low.min(w);
+        self.high = self.high.max(w);
+        self.sum += w as f64;
+        self.count += 1;
+    }
+    pub fn avg(&self) -> Option<f32> {
+        (self.count > 0).then(|| (self.sum / self.count as f64) as f32)
+    }
 }
 
 pub struct Live {
@@ -113,11 +188,19 @@ pub struct Live {
     pub mem: Option<Memory>,
     pub sensors: Sensors,
     pub gpu: GpuState,
+    /// CPU package watts from Intel RAPL (differenced energy counter).
+    pub cpu_watts: Option<f32>,
+    rapl_prev: Option<(u64, Instant)>,
     pub cpu_hist: VecDeque<f32>,
     pub cpu_temp_hist: VecDeque<f32>,
     pub gpu_hist: VecDeque<f32>,
     pub gpu_temp_hist: VecDeque<f32>,
     pub mem_hist: VecDeque<f32>,
+    /// Session min/max/average per power sensor, for the Dashboard table.
+    pub power_stats: Vec<PowerStat>,
+    /// Signed battery flow extrema observed this session (+ charging).
+    pub bat_flow_min: Option<f32>,
+    pub bat_flow_max: Option<f32>,
 }
 
 impl Live {
@@ -128,11 +211,38 @@ impl Live {
             mem: None,
             sensors: Sensors::default(),
             gpu: GpuState::Unknown,
+            cpu_watts: None,
+            rapl_prev: None,
             cpu_hist: VecDeque::with_capacity(HISTORY),
             cpu_temp_hist: VecDeque::with_capacity(HISTORY),
             gpu_hist: VecDeque::with_capacity(HISTORY),
             gpu_temp_hist: VecDeque::with_capacity(HISTORY),
             mem_hist: VecDeque::with_capacity(HISTORY),
+            power_stats: Vec::new(),
+            bat_flow_min: None,
+            bat_flow_max: None,
+        }
+    }
+
+    pub(crate) fn record_power(&mut self, label: &str, watts: Option<f32>) {
+        let Some(w) = watts.filter(|w| w.is_finite()) else {
+            // Keep the row current marker fresh: a sensor that stopped
+            // reporting shows its last value dimmed rather than vanishing.
+            return;
+        };
+        if let Some(row) = self.power_stats.iter_mut().find(|r| r.label == label) {
+            row.record(w);
+        } else if self.power_stats.len() < 64 {
+            let mut row = PowerStat {
+                label: label.to_string(),
+                current: None,
+                low: w,
+                high: w,
+                sum: 0.0,
+                count: 0,
+            };
+            row.record(w);
+            self.power_stats.push(row);
         }
     }
 
@@ -179,6 +289,11 @@ pub struct Confirm {
     pub danger: bool,
 }
 
+/// Case-insensitive profile-name equality ("performance" == "Performance").
+pub(crate) fn same_profile(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
 pub struct App {
     pub(crate) lll: Legion,
     pub(crate) root: bool,
@@ -200,6 +315,18 @@ pub struct App {
     pub(crate) drag_point: Option<(usize, usize)>,
     pub(crate) sel_point: Option<(usize, usize)>,
     pub(crate) led_draft: std::collections::HashMap<String, u8>,
+    pub(crate) settings: Prefs,
+    pub(crate) settings_tab: usize,
+    pub(crate) fullscreen: bool,
+    /// Backlight slider drafts keyed by device name (Display page).
+    pub(crate) bl_draft: std::collections::HashMap<String, u32>,
+    /// User-initiated profile writes queued with the writer, in order, so a
+    /// result can be matched to the switch that caused it (engine start).
+    pub(crate) pending_profiles: VecDeque<String>,
+    /// Engine-start animation state (Home dials, Performance/Custom only).
+    pub(crate) engine_start: Option<Instant>,
+    pub(crate) engine_strength: f32,
+    pub(crate) engine_dur: f32,
 }
 
 impl App {
@@ -208,15 +335,13 @@ impl App {
         let lll = Legion::detect();
         let root = is_root();
         let writer = Writer::new(lll.clone());
-        // Optional start page, handy for kiosk setups and UI debugging.
-        let page = match std::env::var("LEGION_LITE_PAGE").as_deref() {
-            Ok("performance") => Page::Performance,
-            Ok("fans") => Page::Fans,
-            Ok("battery") => Page::Battery,
-            Ok("lighting") => Page::Lighting,
-            Ok("system") => Page::System,
-            _ => Page::Home,
-        };
+        let settings = Prefs::load();
+        // Start page: CLI/env override wins over the saved preference.
+        let page = std::env::var("LEGION_LITE_PAGE")
+            .ok()
+            .and_then(|v| Page::from_key(&v))
+            .or_else(|| Page::from_key(&settings.start_page))
+            .unwrap_or(Page::Home);
         let mut app = App {
             lll,
             root,
@@ -238,12 +363,108 @@ impl App {
             drag_point: None,
             sel_point: None,
             led_draft: std::collections::HashMap::new(),
+            settings_tab: 0,
+            fullscreen: false,
+            bl_draft: std::collections::HashMap::new(),
+            pending_profiles: VecDeque::new(),
+            engine_start: None,
+            engine_strength: 1.0,
+            engine_dur: 0.68,
+            settings,
         };
         app.reload_all();
         app.cpu.sample(); // prime the delta so the first real reading is meaningful
         app.refresh_live();
-        app.gpu.set_use_smi(app.use_smi);
+        app.gpu.set_use_smi(app.settings.monitor_gpu);
+        app.use_smi = app.settings.monitor_gpu;
+        app.apply_prefs_to_theme();
         app
+    }
+
+    /// Push preference-backed globals (temperature unit, reduced motion)
+    /// into the thread-local theme state painters read.
+    pub(crate) fn apply_prefs_to_theme(&self) {
+        set_temp_unit_fahrenheit(self.settings.temp_fahrenheit);
+        set_reduced_motion(self.settings.reduced_motion);
+    }
+
+    pub(crate) fn save_settings(&mut self) {
+        self.settings.save();
+        self.apply_prefs_to_theme();
+        self.gpu.set_use_smi(self.settings.monitor_gpu);
+        self.use_smi = self.settings.monitor_gpu;
+    }
+
+    /// (strength, duration) for the engine-start animation, or `None` for
+    /// profiles that never trigger it (Balanced, Quiet, ...).
+    pub(crate) fn engine_params(name: &str) -> Option<(f32, f32)> {
+        let m = name.to_ascii_lowercase();
+        if m.contains("performance") || m.contains("perf") {
+            Some((1.0, 0.68))
+        } else if m.contains("custom") {
+            Some((0.75, 0.60))
+        } else {
+            None
+        }
+    }
+
+    /// Engine-start frame at this instant: `(dial offset px, glow 0..1,
+    /// optional (sweep start angle deg, sweep alpha 0..1))`. Vibration is
+    /// damped over the first ~0.3 s (<=1.6 px), the glow pulse peaks
+    /// mid-animation and one light sweep travels the outer ring. Usage
+    /// values are never altered — this only offsets/paints the dials.
+    pub(crate) fn engine_frame(&self) -> Option<(Vec2, f32, Option<(f32, f32)>)> {
+        if self.settings.reduced_motion || reduced_motion() {
+            return None;
+        }
+        let start = self.engine_start?;
+        let t = start.elapsed().as_secs_f32();
+        if t >= self.engine_dur {
+            return None;
+        }
+        let strength = self.engine_strength;
+        // Damped turning-over vibration.
+        let vib_dur = 0.30_f32;
+        let offset = if t < vib_dur {
+            let e = 1.0 - t / vib_dur;
+            let e = e * e * (3.0 - 2.0 * e);
+            let amp = 1.6 * strength * e;
+            Vec2::new((t * 56.0).sin() * amp, (t * 47.0).sin() * amp * 0.55)
+        } else {
+            Vec2::ZERO
+        };
+        // Soft glow pulse following the crank.
+        let gp = ((t - 0.06) / 0.52).clamp(0.0, 1.0);
+        let glow = (gp * std::f32::consts::PI).sin() * strength;
+        // One light sweep around the outer ring.
+        let sp = ((t - 0.16) / 0.40).clamp(0.0, 1.0);
+        let sweep = if sp > 0.0 && sp < 1.0 {
+            Some((-90.0 + 360.0 * sp, (sp * std::f32::consts::PI).sin() * strength))
+        } else {
+            None
+        };
+        Some((offset, glow, sweep))
+    }
+
+    pub(crate) fn engine_active(&self) -> bool {
+        self.engine_frame().is_some()
+    }
+
+    pub(crate) fn poll_interval(&self) -> Duration {
+        Duration::from_secs(self.settings.poll_secs.max(1) as u64)
+    }
+
+    /// Accent colour for this frame: the Settings override, or the animated
+    /// mode colour when set to auto.
+    pub(crate) fn accent_target(&self) -> Color32 {
+        match self.settings.accent.as_str() {
+            "blue" => MODE_QUIET,
+            "red" => MODE_PERFORMANCE,
+            "orange" => MODE_EXTREME,
+            "purple" => MODE_CUSTOM,
+            "white" => MODE_BALANCED,
+            _ => mode_color(self.snap.profile.as_deref()),
+        }
     }
 
     // --------------------------------------------------------------- data --
@@ -269,6 +490,8 @@ impl App {
         self.snap.limits = self.lll.sensor_limits();
         self.snap.gpu_mode = self.lll.gpu_mode();
         self.snap.gpu_mode_support = self.lll.gpu_mode_support();
+        self.snap.backlights = stats::read_backlights(Path::new("/"));
+        self.snap.connectors = stats::read_connectors(Path::new("/"));
     }
 
     fn reload_curves(&mut self) {
@@ -311,6 +534,31 @@ impl App {
         self.live.cpu_freq = stats::cpu_freq_ghz(Path::new("/"));
         self.live.mem = stats::read_memory(Path::new("/"));
         self.live.gpu = self.gpu.latest();
+        // CPU package watts from the RAPL energy counter: difference two
+        // cumulative microjoule readings over the elapsed wall time. The
+        // counter wraps at max_energy_range_uj; a wrap just yields no
+        // reading for one poll instead of a bogus spike (clamped below).
+        if let Some(energy) = stats::read_rapl_energy_uj(Path::new("/")) {
+            let now = Instant::now();
+            if let Some((prev, at)) = self.live.rapl_prev {
+                let dt = now.duration_since(at).as_secs_f32();
+                if dt >= 0.4 {
+                    let delta = energy.wrapping_sub(prev) as f64;
+                    let watts = (delta / 1_000_000.0) / dt as f64;
+                    if (0.0..=400.0).contains(&watts) {
+                        self.live.cpu_watts = Some(watts as f32);
+                    }
+                }
+            }
+            self.live.rapl_prev = Some((energy, now));
+        }
+        self.live.record_power("CPU package", self.live.cpu_watts);
+        if let GpuState::Active(g) = &self.live.gpu {
+            self.live.record_power("Discrete GPU", g.power_w);
+        }
+        if let Some(b) = &self.snap.battery {
+            self.live.record_power("Battery flow", b.flow_w());
+        }
         // Fn+Q can change the mode behind our back.
         if let Ok(p) = self.lll.profile() {
             if self.snap.profile.as_deref() != Some(p.as_str()) {
@@ -343,10 +591,16 @@ impl App {
         // only refreshed on an explicit reload instead of every few seconds.
         self.snap.battery = self.lll.battery();
         self.snap.gpu_mode = self.lll.gpu_mode();
+        self.snap.backlights = stats::read_backlights(Path::new("/"));
+        // Session extrema for signed battery flow (LOQVerse Battery page).
+        if let Some(f) = self.snap.battery.as_ref().and_then(|b| b.flow_w()) {
+            self.live.bat_flow_min = Some(self.live.bat_flow_min.map_or(f, |m| m.min(f)));
+            self.live.bat_flow_max = Some(self.live.bat_flow_max.map_or(f, |m| m.max(f)));
+        }
     }
 
-    fn poll(&mut self) {
-        if self.last_poll.elapsed() >= POLL {
+    fn poll(&mut self, ctx: &egui::Context) {
+        if self.last_poll.elapsed() >= self.poll_interval() {
             self.last_poll = Instant::now();
             self.refresh_live();
         }
@@ -354,23 +608,63 @@ impl App {
             self.last_slow = Instant::now();
             self.refresh_slow();
         }
+        // (requested profile, was it already active before this switch?)
+        let mut user_profile_ok: Option<(String, bool)> = None;
         for r in self.writer.poll() {
             match r.result {
                 Ok(msg) => {
                     self.toast(msg, ToastKind::Success);
                     match r.kind {
-                        JobKind::Profile => self.request_reload(Reload::All),
+                        JobKind::Profile => {
+                            if let Some(raw) = self.pending_profiles.pop_front() {
+                                let already = self
+                                    .snap
+                                    .profile
+                                    .as_deref()
+                                    .map(|cur| same_profile(cur, &raw))
+                                    .unwrap_or(false);
+                                user_profile_ok = Some((raw, already));
+                            }
+                            self.request_reload(Reload::All);
+                        }
                         JobKind::Toggle => self.request_reload(Reload::Toggles),
                         JobKind::Curves => self.request_reload(Reload::Curves),
                         JobKind::Led => self.request_reload(Reload::Leds),
                         JobKind::GpuMode => self.request_reload(Reload::All),
                         JobKind::FanDefaults => self.request_reload(Reload::Curves),
+                        JobKind::Backlight => self.refresh_slow(),
                     }
                 }
-                Err(e) => self.toast(e, ToastKind::Error),
+                Err(e) => {
+                    if r.kind == JobKind::Profile {
+                        self.pending_profiles.pop_front();
+                    }
+                    self.toast(e, ToastKind::Error);
+                }
             }
         }
         self.apply_reload();
+        if let Some((raw, already)) = user_profile_ok {
+            // A user-initiated switch replaces the generic mode motion: mark
+            // the new profile as already seen so only the engine-start
+            // pulse (Performance/Custom) animates the Home dials.
+            if let Some(cur) = self.snap.profile.clone() {
+                crate::widgets::mark_mode_motion_seen(ctx, &cur);
+            }
+            if already {
+                // Nothing actually changed: no animation.
+            } else if let Some((strength, dur)) = Self::engine_params(&raw) {
+                if !self.settings.reduced_motion {
+                    // Restart rather than stack on rapid switching.
+                    self.engine_start = Some(Instant::now());
+                    self.engine_strength = strength;
+                    self.engine_dur = dur;
+                }
+            } else {
+                // Balanced/Quiet (or any other profile): cancel, never start.
+                self.engine_start = None;
+            }
+        }
     }
 
     // ------------------------------------------------------------- helpers --
@@ -441,6 +735,10 @@ impl App {
     }
 
     pub(crate) fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        // Errors always surface; success/info toasts honour the setting.
+        if !self.settings.toasts && kind != ToastKind::Error {
+            return;
+        }
         let now = self.started.elapsed().as_secs_f64() + 0.001;
         self.toast = Some(Toast::new(text, kind, now));
     }
@@ -452,6 +750,10 @@ impl App {
     // ------------------------------------------------------------- actions --
 
     pub(crate) fn send(&mut self, job: Job) {
+        let profile_name = match &job {
+            Job::Profile(name) => Some(name.clone()),
+            _ => None,
+        };
         if !self.writer.can_write() {
             self.toast(
                 "Read-only: legion-helper is not installed. Reinstall Legion Lite (or start it as root) to change settings.",
@@ -459,12 +761,21 @@ impl App {
             );
             return;
         }
-        if let Err(e) = self.writer.send(job) {
-            self.toast(e, ToastKind::Error);
+        match self.writer.send(job) {
+            Ok(()) => {
+                if let Some(name) = profile_name {
+                    self.pending_profiles.push_back(name);
+                }
+            }
+            Err(e) => self.toast(e, ToastKind::Error),
         }
     }
 
     pub(crate) fn ask_profile(&mut self, name: String) {
+        // Re-selecting the active profile is a no-op (and never animates).
+        if self.snap.profile.as_deref().map(|cur| same_profile(cur, &name)).unwrap_or(false) {
+            return;
+        }
         if self.curves_dirty() {
             self.confirm = Some(Confirm {
                 title: "Switch power mode?".into(),
@@ -536,7 +847,11 @@ impl App {
     fn confirm_yes(&mut self) {
         let Some(c) = self.confirm.take() else { return };
         match c.action {
-            ConfirmAction::Profile(name) => self.send(Job::Profile(name)),
+            ConfirmAction::Profile(name) => {
+                if !self.snap.profile.as_deref().map(|cur| same_profile(cur, &name)).unwrap_or(false) {
+                    self.send(Job::Profile(name));
+                }
+            }
             ConfirmAction::Toggle { name, on } => self.send(Job::Toggle { name, on }),
             ConfirmAction::Curves => self.send(Job::Curves(self.snap.curves.clone())),
             ConfirmAction::FanDefaults(profile) => self.send(Job::FanDefaults(profile)),
@@ -634,7 +949,7 @@ impl App {
 
         // Footer: power/driver status and global actions.
         let mut reload = false;
-        let mut open_system = false;
+        let mut open_settings = false;
         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -642,8 +957,8 @@ impl App {
                 ui.label(RichText::new(format!("v{VERSION}")).font(FontId::monospace(9.5)).color(FAINT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(10.0);
-                    if icon_button(ui, Icon::Settings, 28.0, "System & diagnostics").clicked() {
-                        open_system = true;
+                    if icon_button(ui, Icon::Settings, 28.0, "Settings").clicked() {
+                        open_settings = true;
                     }
                     if icon_button(ui, Icon::Refresh, 28.0, "Reload hardware state").clicked() {
                         reload = true;
@@ -693,8 +1008,8 @@ impl App {
             self.refresh_live();
             self.toast("Hardware state reloaded", ToastKind::Info);
         }
-        if open_system {
-            self.page = Page::System;
+        if open_settings {
+            self.page = Page::Settings;
         }
     }
 
@@ -866,9 +1181,9 @@ impl eframe::App for App {
         }
         self.gpu.set_paused(false);
 
-        self.poll();
+        self.poll(ctx);
 
-        // Ctrl+1 … Ctrl+6 jump straight to a page.
+        // Ctrl+1 … Ctrl+8 jump straight to a page.
         if ctx.input(|i| i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift) {
             for page in Page::ALL {
                 if ctx.input(|i| i.key_pressed(page.shortcut_key())) {
@@ -878,9 +1193,16 @@ impl eframe::App for App {
             }
         }
 
+        // F11 toggles fullscreen, as in LOQVerse.
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.fullscreen = !self.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+
         // The whole interface accent follows the active firmware mode and
-        // glides between colours when Fn+Q (or a click) changes it.
-        let target = mode_color(self.snap.profile.as_deref());
+        // glides between colours when Fn+Q (or a click) changes it (unless
+        // the user pinned an accent colour in Settings).
+        let target = self.accent_target();
         let ar = ctx.animate_value_with_time(egui::Id::new("accent-r"), target.r() as f32, 0.45);
         let ag = ctx.animate_value_with_time(egui::Id::new("accent-g"), target.g() as f32, 0.45);
         let ab = ctx.animate_value_with_time(egui::Id::new("accent-b"), target.b() as f32, 0.45);
@@ -891,13 +1213,14 @@ impl eframe::App for App {
         // Page entrance fade (LOQVerse-style quick opacity rise).
         let entrance_id = egui::Id::new("page-entrance");
         let now = ctx.input(|i| i.time);
-        let entrance_active = ctx.data_mut(|d| match d.get_temp::<(Page, f64)>(entrance_id) {
-            Some((p, start)) if p == self.page => now - start < 0.26,
-            _ => {
-                d.insert_temp(entrance_id, (self.page, now));
-                true
-            }
-        });
+        let entrance_active = !self.settings.reduced_motion
+            && ctx.data_mut(|d| match d.get_temp::<(Page, f64)>(entrance_id) {
+                Some((p, start)) if p == self.page => now - start < 0.26,
+                _ => {
+                    d.insert_temp(entrance_id, (self.page, now));
+                    true
+                }
+            });
 
         let nav_w = (ctx.screen_rect().width() * 0.155).clamp(168.0, 202.0);
         egui::SidePanel::left("nav")
@@ -928,16 +1251,22 @@ impl eframe::App for App {
                             .data(|d| d.get_temp::<(Page, f64)>(entrance_id).map(|(_, s)| s).unwrap_or(t - 1.0));
                         let ep = ((t - start) / 0.24).clamp(0.0, 1.0) as f32;
                         let ep = ep * ep * (3.0 - 2.0 * ep);
-                        ui.set_opacity(0.30 + 0.70 * ep);
+                        if self.settings.reduced_motion {
+                            ui.set_opacity(1.0);
+                        } else {
+                            ui.set_opacity(0.30 + 0.70 * ep);
+                        }
                         // Keep cards clear of the scrollbar.
                         ui.set_width(ui.available_width() - 12.0);
                         match self.page {
                             Page::Home => self.page_home(ui),
+                            Page::Dashboard => self.page_dashboard(ui),
                             Page::Performance => self.page_performance(ui),
                             Page::Fans => self.page_fans(ui),
+                            Page::Keyboard => self.page_lighting(ui),
                             Page::Battery => self.page_battery(ui),
-                            Page::Lighting => self.page_lighting(ui),
-                            Page::System => self.page_system(ui),
+                            Page::Display => self.page_display(ui),
+                            Page::Settings => self.page_settings(ui),
                         }
                     });
             });
@@ -948,12 +1277,16 @@ impl eframe::App for App {
         self.confirm_window(ctx);
         self.about_window(ctx);
 
-        let animating =
-            self.toast.is_some() || self.writer.busy() || self.confirm.is_some() || entrance_active || mode_motion_active();
+        let animating = self.toast.is_some()
+            || self.writer.busy()
+            || self.confirm.is_some()
+            || entrance_active
+            || mode_motion_active()
+            || self.engine_active();
         if animating {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
-            ctx.request_repaint_after(POLL);
+            ctx.request_repaint_after(self.poll_interval());
         }
         // Drop expired toasts.
         if let Some(t) = &self.toast {

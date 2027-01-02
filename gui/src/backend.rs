@@ -19,6 +19,7 @@ pub enum JobKind {
     Led,
     GpuMode,
     FanDefaults,
+    Backlight,
 }
 
 #[derive(Debug)]
@@ -29,6 +30,9 @@ pub enum Job {
     Led { id: String, value: u8 },
     GpuMode(u32),
     FanDefaults(String),
+    /// Panel brightness: a `/sys/class/backlight/<dev>/brightness` write,
+    /// range-checked by the helper against that device's `max_brightness`.
+    Backlight { path: PathBuf, value: u32, percent: u32 },
 }
 
 impl Job {
@@ -40,6 +44,7 @@ impl Job {
             Job::Led { .. } => JobKind::Led,
             Job::GpuMode(_) => JobKind::GpuMode,
             Job::FanDefaults(_) => JobKind::FanDefaults,
+            Job::Backlight { .. } => JobKind::Backlight,
         }
     }
 }
@@ -154,6 +159,10 @@ fn run_job(lll: &Legion, job: &Job, helper: Option<&Path>) -> Result<String, Str
         Job::FanDefaults(profile) => (
             vec![lll.fan_defaults_write(profile).map_err(|e| e.to_string())?],
             "Firmware fan curve restored".to_string(),
+        ),
+        Job::Backlight { path, value, percent } => (
+            vec![Write::new(path.clone(), value.to_string())],
+            format!("Display brightness set to {percent}%"),
         ),
     };
 

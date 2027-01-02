@@ -63,7 +63,13 @@ fn nvidia_output_parsing() {
         s,
         GpuStats {
             util: 44.0,
-            clock_mhz: Some(3850.0)
+            clock_mhz: Some(3850.0),
+            temp_c: None,
+            power_w: None,
+            mem_used_mib: None,
+            mem_total_mib: None,
+            pstate: None,
+            name: None,
         }
     );
     let s = parse_nvidia_smi("7, [N/A]\n").unwrap();
@@ -117,7 +123,13 @@ fn amd_gpu_load() {
         probe_gpu(&root, true),
         GpuState::Active(GpuStats {
             util: 63.0,
-            clock_mhz: None
+            clock_mhz: None,
+            temp_c: None,
+            power_w: None,
+            mem_used_mib: None,
+            mem_total_mib: None,
+            pstate: None,
+            name: None,
         })
     );
 }

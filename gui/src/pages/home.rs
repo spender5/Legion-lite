@@ -13,7 +13,11 @@ impl App {
         self.home_status(ui);
         ui.add_space(12.0);
         self.home_cluster(ui);
-        ui.add_space(14.0);
+        ui.add_space(12.0);
+        // LOQVerse puts the GPU working-mode row directly above the thermal
+        // mode bar; the card hides itself when the firmware exposes no mux.
+        self.gpu_mode_card(ui, true);
+        ui.add_space(10.0);
         self.home_mode_bar(ui);
         ui.add_space(16.0);
         self.home_graphs(ui);
@@ -61,6 +65,8 @@ impl App {
     fn home_cluster(&mut self, ui: &mut Ui) {
         let accent = ac();
         let (spin, kick, prog) = mode_motion(ui.ctx(), self.snap.profile.as_deref());
+        let engine = self.engine_frame();
+        let eoff = engine.map(|(o, _, _)| o).unwrap_or(Vec2::ZERO);
         let cpu_target = self.live.cpu_pct.clamp(0.0, 100.0);
         let cpu_pct = ui
             .ctx()
@@ -104,8 +110,10 @@ impl App {
 
         let cy = rect.top() + h * 0.50;
         let r = (h * 0.34).clamp(84.0, 132.0);
-        let left_c = Pos2::new(rect.left() + w * 0.205 + kick, cy);
-        let right_c = Pos2::new(rect.left() + w * 0.795 + kick, cy);
+        // Engine-start vibration offsets only the two large dials (<=1.6px,
+        // damped); the RAM core, labels layout and values stay put.
+        let left_c = Pos2::new(rect.left() + w * 0.205 + kick, cy) + eoff;
+        let right_c = Pos2::new(rect.left() + w * 0.795 + kick, cy) + eoff;
         let ram_c = Pos2::new(rect.center().x + kick, cy);
         let s = (r / 150.0).clamp(0.70, 1.05);
 
@@ -121,6 +129,16 @@ impl App {
             p.circle_filled(Pos2::new(x0, cy), 2.6, Color32::from_gray(103));
         }
 
+        // Engine-start glow pulse behind the two dials (Performance/Custom
+        // user switches only); fades out completely when the pulse ends.
+        if let Some((_, glow, _)) = engine {
+            if glow > 0.01 {
+                for c in [left_c, right_c] {
+                    radial_glow(&p, c, r * 1.5, alpha(accent, (110.0 * glow) as u8), alpha(accent, 0));
+                }
+            }
+        }
+
         // CPU / GPU dials.
         lv_dial(
             &p,
@@ -134,6 +152,15 @@ impl App {
             accent,
         );
         lv_dial(&p, right_c, r, gpu_pct, &gpu_value, "GPU", gpu_t, &gpu_clock, accent);
+
+        // Single light sweep around each outer ring.
+        if let Some((_, _, Some((angle, sweep_alpha)))) = engine {
+            if sweep_alpha > 0.01 {
+                for c in [left_c, right_c] {
+                    arc(&p, c, r * 1.10, 2.2, angle, 55.0, alpha(accent, (200.0 * sweep_alpha) as u8));
+                }
+            }
+        }
 
         // Fan RPM captions under the dials.
         for (c, rpm) in [(left_c, fan1), (right_c, fan2)] {
@@ -281,8 +308,8 @@ impl App {
                 1 => "1 brightness zone".to_string(),
                 n => format!("{n} brightness zones"),
             };
-            if feature_card(ui, w, Icon::Light, "Lighting", &zones_sub, accent).clicked() {
-                go = Some(Page::Lighting);
+            if feature_card(ui, w, Icon::Light, "Keyboard", &zones_sub, accent).clicked() {
+                go = Some(Page::Keyboard);
             }
             if feature_card(
                 ui,
@@ -305,12 +332,40 @@ impl App {
     // ---------------------------------------------------------- bottom --
 
     fn home_bottom(&mut self, ui: &mut Ui) {
-        ui.columns(2, |cols| {
-            let w = cols[0].available_width();
-            if lighting_theme_button(&mut cols[0], w).clicked() {
-                self.page = Page::Lighting;
+        let w = ui.available_width();
+        if lighting_theme_button(ui, w).clicked() {
+            self.page = Page::Keyboard;
+        }
+        ui.add_space(10.0);
+        // LOQVerse home footer: system power / adapter state, real readings.
+        let mut footer = String::new();
+        if let Some(watts) = self.live.cpu_watts {
+            footer.push_str(&format!("CPU package {watts:.1} W"));
+        }
+        if let GpuState::Active(g) = &self.live.gpu {
+            if let Some(p) = g.power_w {
+                if !footer.is_empty() {
+                    footer.push_str("   /   ");
+                }
+                footer.push_str(&format!("GPU {p:.1} W"));
             }
-            self.gpu_mode_card(&mut cols[1], true);
+        }
+        if footer.is_empty() {
+            footer = match &self.snap.battery {
+                Some(b) if b.on_ac => "AC connected".into(),
+                Some(_) => "On battery".into(),
+                None => "Power unavailable".into(),
+            };
+        } else {
+            let ac = match &self.snap.battery {
+                Some(b) if b.on_ac => "   /   AC connected",
+                Some(_) => "   /   On battery",
+                None => "",
+            };
+            footer.push_str(ac);
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(footer).font(FontId::monospace(11.5)).color(MUTED));
         });
     }
 

@@ -127,6 +127,38 @@ pub fn set_accent(c: Color32) {
     ACCENT_NOW.with(|a| a.set(c));
 }
 
+// User preferences that painter-only widgets (no `&App`) need: temperature
+// unit and reduced motion, both set once per frame from Settings.
+thread_local! {
+    static TEMP_F: Cell<bool> = const { Cell::new(false) };
+    static REDUCED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_temp_unit_fahrenheit(on: bool) {
+    TEMP_F.with(|c| c.set(on));
+}
+
+pub fn temp_is_fahrenheit() -> bool {
+    TEMP_F.with(|c| c.get())
+}
+
+pub fn set_reduced_motion(on: bool) {
+    REDUCED.with(|c| c.set(on));
+}
+
+pub fn reduced_motion() -> bool {
+    REDUCED.with(|c| c.get())
+}
+
+/// Format a Celsius reading in the user's preferred unit.
+pub fn fmt_temp(celsius: f32) -> String {
+    if temp_is_fahrenheit() {
+        format!("{:.0}\u{b0}F", celsius * 1.8 + 32.0)
+    } else {
+        format!("{celsius:.0}\u{b0}C")
+    }
+}
+
 /// Active mode accent for this frame (falls back to the quiet blue).
 pub fn ac() -> Color32 {
     ACCENT_NOW.with(|a| a.get())

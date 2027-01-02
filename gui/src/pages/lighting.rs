@@ -10,7 +10,7 @@ use legion_core::Led;
 
 impl App {
     pub(crate) fn page_lighting(&mut self, ui: &mut Ui) {
-        page_title(ui, "Lighting", "Brightness control for the LEDs exposed by the driver");
+        page_title(ui, "Keyboard", "Brightness control for the LEDs exposed by the driver");
         ui.add_space(8.0);
         let leds = self.snap.leds.clone();
 
@@ -41,6 +41,28 @@ impl App {
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
+            section_header(ui, "Keyboard preview", Some("single-zone white backlight"));
+            ui.add_space(8.0);
+            // LOQVerse-style full keyboard deck, lit by the real keyboard
+            // brightness fraction (no RGB colours are available on Linux).
+            let kbd_frac = led_fraction(&leds, &["kbd", "keyboard"]).unwrap_or(0.0);
+            let (brett, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 300.0), Sense::hover());
+            paint_keyboard_board(
+                ui.painter(),
+                brett,
+                kbd_frac,
+                Color32::from_rgb(232, 236, 245),
+            );
+            ui.add_space(6.0);
+            label_wrapped(
+                ui,
+                "Preview only reflects brightness. Per-key RGB effects and colours are not exposed by the Linux driver.",
+                10.5,
+                FAINT,
+            );
+            ui.add_space(10.0);
+            divider(ui);
+            ui.add_space(10.0);
             section_header(ui, "Lighting preview", Some("reflects live brightness values"));
             ui.add_space(8.0);
             lighting_preview(ui, &leds);

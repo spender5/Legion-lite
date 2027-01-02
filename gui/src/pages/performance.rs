@@ -189,7 +189,7 @@ impl App {
             });
         }
         if open {
-            self.page = crate::app::Page::Lighting;
+            self.page = crate::app::Page::Keyboard;
         }
     }
 

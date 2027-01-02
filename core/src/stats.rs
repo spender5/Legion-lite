@@ -138,6 +138,9 @@ pub fn cpu_count(root: &Path) -> usize {
 pub struct Memory {
     pub used_gib: f32,
     pub total_gib: f32,
+    /// Swap in use / total (`None` when no swap is configured).
+    pub swap_used_gib: Option<f32>,
+    pub swap_total_gib: Option<f32>,
 }
 
 impl Memory {
@@ -155,20 +158,28 @@ impl Memory {
 }
 
 pub fn parse_meminfo(s: &str) -> Option<Memory> {
-    let (mut total, mut avail) = (None, None);
+    let (mut total, mut avail, mut swap_total, mut swap_free) = (None, None, None, None);
     for line in s.lines() {
         let mut it = line.split_whitespace();
         match it.next() {
             Some("MemTotal:") => total = it.next().and_then(|v| v.parse::<f64>().ok()),
             Some("MemAvailable:") => avail = it.next().and_then(|v| v.parse::<f64>().ok()),
+            Some("SwapTotal:") => swap_total = it.next().and_then(|v| v.parse::<f64>().ok()),
+            Some("SwapFree:") => swap_free = it.next().and_then(|v| v.parse::<f64>().ok()),
             _ => {}
         }
     }
     let (t, a) = (total?, avail?);
     const KIB_PER_GIB: f64 = 1024.0 * 1024.0;
+    let gib = |v: f64| (v / KIB_PER_GIB) as f32;
     Some(Memory {
-        used_gib: ((t - a).max(0.0) / KIB_PER_GIB) as f32,
-        total_gib: (t / KIB_PER_GIB) as f32,
+        used_gib: gib((t - a).max(0.0)),
+        total_gib: gib(t),
+        swap_total_gib: swap_total.filter(|v| *v > 0.0).map(gib),
+        swap_used_gib: swap_total
+            .zip(swap_free)
+            .filter(|(tot, _)| *tot > 0.0)
+            .map(|(tot, free)| gib((tot - free).max(0.0))),
     })
 }
 
@@ -182,6 +193,16 @@ pub fn read_memory(root: &Path) -> Option<Memory> {
 pub struct GpuStats {
     pub util: f32,
     pub clock_mhz: Option<f32>,
+    /// Graphics-core temperature (nvidia-smi `temperature.gpu`).
+    pub temp_c: Option<f32>,
+    /// Board power draw in watts (`power.draw`); `None` when not metered.
+    pub power_w: Option<f32>,
+    pub mem_used_mib: Option<f32>,
+    pub mem_total_mib: Option<f32>,
+    /// Performance state such as "P0" or "P8".
+    pub pstate: Option<String>,
+    /// Adapter name reported by nvidia-smi.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,13 +221,22 @@ pub struct GpuInfo {
     pub pci: Option<String>,
 }
 
-/// Output of `nvidia-smi --query-gpu=utilization.gpu,clocks.gr --format=csv,noheader,nounits`.
+/// Output of `nvidia-smi --query-gpu=utilization.gpu,clocks.gr,temperature.gpu,power.draw,memory.used,memory.total,pstate,name --format=csv,noheader,nounits`.
+/// Older two-field output still parses (the extra fields stay `None`).
 pub fn parse_nvidia_smi(s: &str) -> Option<GpuStats> {
     let line = s.lines().next()?;
-    let mut it = line.split(',').map(|x| x.trim());
-    let util = it.next()?.parse::<f32>().ok()?;
-    let clock_mhz = it.next().and_then(|x| x.parse::<f32>().ok());
-    Some(GpuStats { util, clock_mhz })
+    let f: Vec<&str> = line.split(',').map(|x| x.trim()).collect();
+    let num = |i: usize| f.get(i).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
+    Some(GpuStats {
+        util: num(0)?,
+        clock_mhz: num(1),
+        temp_c: num(2),
+        power_w: num(3),
+        mem_used_mib: num(4),
+        mem_total_mib: num(5),
+        pstate: f.get(6).filter(|v| !v.is_empty() && **v != "N/A").map(|v| v.to_string()),
+        name: f.get(7).filter(|v| !v.is_empty() && **v != "N/A").map(|v| v.to_string()),
+    })
 }
 
 /// Whether the NVIDIA display device is awake. Reading `runtime_status` does not wake it.
@@ -239,7 +269,10 @@ pub fn amd_gpu_busy(root: &Path) -> Option<f32> {
 
 fn query_nvidia_smi() -> Option<GpuStats> {
     let out = Command::new("nvidia-smi")
-        .args(["--query-gpu=utilization.gpu,clocks.gr", "--format=csv,noheader,nounits"])
+        .args([
+            "--query-gpu=utilization.gpu,clocks.gr,temperature.gpu,power.draw,memory.used,memory.total,pstate,name",
+            "--format=csv,noheader,nounits",
+        ])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -255,7 +288,18 @@ pub fn probe_gpu(root: &Path, use_smi: bool) -> GpuState {
         Some(true) if use_smi => query_nvidia_smi().map(GpuState::Active).unwrap_or(GpuState::Unknown),
         Some(true) => GpuState::Unknown,
         None => amd_gpu_busy(root)
-            .map(|util| GpuState::Active(GpuStats { util, clock_mhz: None }))
+            .map(|util| {
+                GpuState::Active(GpuStats {
+                    util,
+                    clock_mhz: None,
+                    temp_c: None,
+                    power_w: None,
+                    mem_used_mib: None,
+                    mem_total_mib: None,
+                    pstate: None,
+                    name: None,
+                })
+            })
             .unwrap_or(GpuState::Unknown),
     }
 }
@@ -380,6 +424,24 @@ pub struct Battery {
     pub voltage_v: Option<f32>,
     pub cycles: Option<u32>,
     pub on_ac: bool,
+    /// Battery temperature in °C when the firmware reports one (`temp`, in
+    /// tenths of a degree). Many batteries omit this attribute entirely.
+    pub temp_c: Option<f32>,
+    /// Instantaneous current in amperes (`current_now`), when reported.
+    pub current_a: Option<f32>,
+}
+
+impl Battery {
+    /// Signed power flow following the LOQVerse convention: positive while
+    /// charging, negative while discharging, `None` when unmetered.
+    pub fn flow_w(&self) -> Option<f32> {
+        let p = self.power_now_w?;
+        if self.discharging() {
+            Some(-p)
+        } else {
+            Some(p)
+        }
+    }
 }
 
 impl Battery {
@@ -479,7 +541,101 @@ fn read_one_battery(p: &Path, name: String) -> Battery {
         voltage_v,
         cycles: u("cycle_count").map(|v| v as u32),
         on_ac: false,
+        // `temp` is in tenths of a degree C in the power-supply ABI.
+        temp_c: u("temp").map(|v| v as f32 / 10.0).filter(|t| t.is_finite() && (0.0..=100.0).contains(t)),
+        current_a: u("current_now").map(|v| v as f32 / 1_000_000.0),
     }
+}
+
+// ------------------------------------------------------- display & powercap --
+
+/// A backlight device under `/sys/class/backlight`. `brightness` is the
+/// settable attribute (usually root/video-writable, so the GUI writes it
+/// through the polkit helper); `actual` is what the panel currently uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backlight {
+    pub name: String,
+    pub path: std::path::PathBuf,
+    pub brightness: u32,
+    pub max: u32,
+    pub actual: Option<u32>,
+}
+
+pub fn read_backlights(root: &Path) -> Vec<Backlight> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(root.join("sys/class/backlight")) else {
+        return out;
+    };
+    let num = |p: &Path| fs::read_to_string(p).ok().and_then(|s| s.trim().parse::<u32>().ok());
+    for e in rd.flatten() {
+        let p = e.path();
+        let (Some(b), Some(m)) = (num(&p.join("brightness")), num(&p.join("max_brightness"))) else {
+            continue;
+        };
+        if m == 0 {
+            continue;
+        }
+        out.push(Backlight {
+            name: e.file_name().to_string_lossy().into_owned(),
+            path: p.join("brightness"),
+            brightness: b.min(m),
+            max: m,
+            actual: num(&p.join("actual_brightness")).map(|v| v.min(m)),
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// A DRM connector and the modes it advertises (`/sys/class/drm/*/modes`).
+/// The first mode listed is the preferred one. Kernel/sysfs exposes no
+/// refresh rate here, and switching modes is a compositor job on Wayland.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connector {
+    pub name: String,
+    pub connected: bool,
+    pub modes: Vec<String>,
+}
+
+pub fn read_connectors(root: &Path) -> Vec<Connector> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(root.join("sys/class/drm")) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(status) = fs::read_to_string(p.join("status")) else {
+            continue;
+        };
+        let mut modes: Vec<String> = fs::read_to_string(p.join("modes"))
+            .map(|s| {
+                let mut v: Vec<String> = s
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| l.contains('x'))
+                    .collect();
+                v.dedup();
+                v
+            })
+            .unwrap_or_default();
+        modes.dedup();
+        out.push(Connector {
+            name: e.file_name().to_string_lossy().into_owned(),
+            connected: status.trim() == "connected",
+            modes,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Cumulative CPU-package energy from Intel RAPL (`energy_uj`, microjoules).
+/// The caller differences successive readings over elapsed time to get watts.
+/// Reading this file does not wake anything.
+pub fn read_rapl_energy_uj(root: &Path) -> Option<u64> {
+    fs::read_to_string(root.join("sys/class/powercap/intel-rapl:0/energy_uj"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
 // ------------------------------------------------------------------ system --
