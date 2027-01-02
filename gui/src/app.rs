@@ -386,6 +386,11 @@ impl App {
     pub(crate) fn apply_prefs_to_theme(&self) {
         set_temp_unit_fahrenheit(self.settings.temp_fahrenheit);
         set_reduced_motion(self.settings.reduced_motion);
+        set_reduce_rendering(self.settings.reduce_rendering);
+        // GPU probe cadence follows the refresh setting, floored at 3 s so
+        // a 1 s UI refresh never means 1 s nvidia-smi spawns.
+        self.gpu
+            .set_interval(Duration::from_secs(self.settings.poll_secs.max(3) as u64));
     }
 
     pub(crate) fn save_settings(&mut self) {
@@ -1284,7 +1289,7 @@ impl eframe::App for App {
             || mode_motion_active()
             || self.engine_active();
         if animating {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint_after(Duration::from_millis(8));
         } else {
             ctx.request_repaint_after(self.poll_interval());
         }

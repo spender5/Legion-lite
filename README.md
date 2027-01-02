@@ -44,7 +44,7 @@ Eight pages in a dark, card-based interface modelled on [LOQVerse](#-credits--li
 | ⌨️ **Keyboard** | A full keyboard-deck preview lit by the real backlight level, plus per-zone brightness sliders and presets for the keyboard backlight, lid logo and rear I/O light where the firmware exposes them. |
 | 🔋 **Battery** | Charge, status and time remaining, signed battery flow with session min/max, temperature/current where reported, voltage, health, wear and cycle count — plus conservation and rapid-charge switches. |
 | 🖥️ **Display** | Panel preview with the preferred DRM mode, a working backlight-brightness slider, the modes advertised by connected displays, graphics identity, and fullscreen (**F11**). |
-| ⚙️ **Settings** | Persisted preferences (start page, always-on-top, notifications, °C/°F, accent colour, reduced motion, GPU monitoring, refresh interval) in `~/.config/legion-lite/settings.conf`, plus an About tab with detected hardware. |
+| ⚙️ **Settings** | Persisted preferences (start page, always-on-top, notifications, °C/°F, accent colour, reduced motion, reduce-rendering mode, GPU monitoring tied to the refresh interval) in `~/.config/legion-lite/settings.conf`, plus an About tab with detected hardware. |
 
 **Highlights**
 

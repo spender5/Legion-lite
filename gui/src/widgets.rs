@@ -1306,7 +1306,7 @@ pub fn mode_motion(ctx: &egui::Context, profile: Option<&str>) -> (f32, f32, f32
     });
     MOTION_ACTIVE.with(|c| c.set(active));
     if active {
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        ctx.request_repaint_after(std::time::Duration::from_millis(8));
     }
     (spin, kick, prog)
 }
@@ -1330,6 +1330,32 @@ pub fn mark_mode_motion_seen(ctx: &egui::Context, profile: &str) {
             },
         );
     });
+}
+
+/// Critically-damped value follower (LOQVerse `home::follow`): keeps
+/// velocity when a new target interrupts a sweep, so dials glide after
+/// a reading without the fixed lag of a timed tween. Snaps instantly
+/// under Reduced Motion / Reduce-rendering, and stops requesting
+/// repaints once settled.
+pub fn follow(ctx: &egui::Context, id: egui::Id, target: f32, reduced: bool) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let (x, v, last) = ctx
+        .data_mut(|d| d.get_temp::<(f32, f32, f64)>(id))
+        .unwrap_or((target, 0.0, now));
+    let dt = (now - last).clamp(0.0, 0.04) as f32;
+    let decay = (-18.0 * dt).exp();
+    let error = x - target;
+    let slope = v + 18.0 * error;
+    let mut next = target + (error + slope * dt) * decay;
+    let mut velocity = (v - 18.0 * slope * dt) * decay;
+    if reduced || reduce_rendering() || ((next - target).abs() < 0.0006 && velocity.abs() < 0.01) {
+        next = target;
+        velocity = 0.0;
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_millis(8));
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (next, velocity, now)));
+    next
 }
 
 /// LOQVerse-style minute history line graph with 0/50/100 grid labels.
@@ -1386,6 +1412,7 @@ pub fn history_graph(ui: &mut Ui, hist: &VecDeque<f32>, accent: Color32, title: 
     // line grounded without turning a steady reading into a solid block.
     let mut mesh = Mesh::default();
     let base = mesh.vertices.len() as u32;
+    if !reduce_rendering() {
     for q in &pts {
         mesh.colored_vertex(*q, alpha(accent, 16));
     }
@@ -1398,6 +1425,7 @@ pub fn history_graph(ui: &mut Ui, hist: &VecDeque<f32>, accent: Color32, title: 
         mesh.add_triangle(base + i + 1, base + n as u32 + i + 1, base + n as u32 + i);
     }
     p.add(Shape::mesh(mesh));
+    }
     let last = pts.last().copied();
     p.add(Shape::line(pts, Stroke::new(1.4_f32, accent)));
     // Leading dot.

@@ -68,9 +68,12 @@ impl App {
         let engine = self.engine_frame();
         let eoff = engine.map(|(o, _, _)| o).unwrap_or(Vec2::ZERO);
         let cpu_target = self.live.cpu_pct.clamp(0.0, 100.0);
-        let cpu_pct = ui
-            .ctx()
-            .animate_value_with_time(egui::Id::new("home-cpu-pct"), cpu_target, 0.45);
+        let cpu_pct = follow(
+            ui.ctx(),
+            egui::Id::new("home-cpu-pct"),
+            cpu_target / 100.0,
+            self.settings.reduced_motion,
+        ) * 100.0;
         let cpu_t = self.cpu_temp();
         let cpu_clock = self
             .live
@@ -89,9 +92,12 @@ impl App {
             GpuState::Asleep => (0.0, "SUSPENDED".into(), "SLEEP".into()),
             GpuState::Unknown => (0.0, "NO DATA".into(), "\u{2014}".into()),
         };
-        let gpu_pct = ui
-            .ctx()
-            .animate_value_with_time(egui::Id::new("home-gpu-pct"), gpu_target, 0.45);
+        let gpu_pct = follow(
+            ui.ctx(),
+            egui::Id::new("home-gpu-pct"),
+            gpu_target / 100.0,
+            self.settings.reduced_motion,
+        ) * 100.0;
         let gpu_t = self.gpu_temp();
 
         let mem = self.live.mem;

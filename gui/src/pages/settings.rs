@@ -183,6 +183,17 @@ impl App {
                 self.settings.reduced_motion = v;
                 changed = true;
             }
+            if let Some(v) = toggle_row(
+                ui,
+                "Reduce rendering load",
+                "Flat background instead of the glow mesh, line-only graphs and instant dial values. Use on weak GPUs or battery.",
+                self.settings.reduce_rendering,
+                true,
+                false,
+            ) {
+                self.settings.reduce_rendering = v;
+                changed = true;
+            }
         });
         if changed {
             self.save_settings();

@@ -132,6 +132,7 @@ pub fn set_accent(c: Color32) {
 thread_local! {
     static TEMP_F: Cell<bool> = const { Cell::new(false) };
     static REDUCED: Cell<bool> = const { Cell::new(false) };
+    static REDUCE_RENDER: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_temp_unit_fahrenheit(on: bool) {
@@ -148,6 +149,16 @@ pub fn set_reduced_motion(on: bool) {
 
 pub fn reduced_motion() -> bool {
     REDUCED.with(|c| c.get())
+}
+
+pub fn set_reduce_rendering(on: bool) {
+    REDUCE_RENDER.with(|c| c.set(on));
+}
+
+/// True when the user enabled the lighter render path: flat background
+/// instead of the glow mesh, line-only graphs, instant dial values.
+pub fn reduce_rendering() -> bool {
+    REDUCE_RENDER.with(|c| c.get())
 }
 
 /// Format a Celsius reading in the user's preferred unit.
@@ -389,6 +400,39 @@ pub fn pill_frame(color: Color32) -> Frame {
 /// normalized height of the glow centre (0 = top, 1 = bottom).
 pub fn mode_glow(painter: &Painter, bounds: Rect, accent: Color32, center_y: f32) {
     painter.rect_filled(bounds, 0.0, Color32::from_rgb(6, 7, 9));
+    if reduce_rendering() {
+        return;
+    }
+    // The 41x25 falloff mesh (with two exp() calls per vertex) is identical
+    // for a given size/accent/centre, so cache it and clone per frame
+    // instead of recomputing hundreds of exponentials at 60-120 fps.
+    type GlowKey = (i32, i32, i32, i32, u32, u32, u32, u32);
+    thread_local! {
+        static GLOW_CACHE: std::cell::RefCell<Option<(GlowKey, Mesh)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let key: GlowKey = (
+        bounds.min.x.to_bits() as i32,
+        bounds.min.y.to_bits() as i32,
+        bounds.width().to_bits() as i32,
+        bounds.height().to_bits() as i32,
+        u32::from_le_bytes(accent.to_srgba_unmultiplied()),
+        center_y.to_bits(),
+        0,
+        0,
+    );
+    let mesh = GLOW_CACHE.with(|c| {
+        let mut slot = c.borrow_mut();
+        let hit = matches!(&*slot, Some((k, _)) if *k == key);
+        if !hit {
+            *slot = Some((key, build_mode_glow(bounds, accent, center_y)));
+        }
+        slot.as_ref().unwrap().1.clone()
+    });
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn build_mode_glow(bounds: Rect, accent: Color32, center_y: f32) -> Mesh {
     const COLS: u32 = 40;
     const ROWS: u32 = 24;
     let stride = COLS + 1;
@@ -410,7 +454,7 @@ pub fn mode_glow(painter: &Painter, bounds: Rect, accent: Color32, center_y: f32
             }
         }
     }
-    painter.add(egui::Shape::mesh(mesh));
+    mesh
 }
 
 /// Smooth radial glow built from a triangle fan. Both colours should be

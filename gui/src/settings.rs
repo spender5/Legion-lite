@@ -11,6 +11,9 @@ pub struct Prefs {
     pub start_page: String,
     pub temp_fahrenheit: bool,
     pub reduced_motion: bool,
+    /// Skip expensive decorations (background glow mesh, graph area fill,
+    /// dial smoothing) for a lighter render path.
+    pub reduce_rendering: bool,
     /// Polls nvidia-smi for the GPU gauge (never wakes a sleeping GPU).
     pub monitor_gpu: bool,
     /// Success/info toasts (errors are always shown).
@@ -28,6 +31,7 @@ impl Default for Prefs {
             start_page: "home".into(),
             temp_fahrenheit: false,
             reduced_motion: false,
+            reduce_rendering: false,
             monitor_gpu: true,
             toasts: true,
             always_on_top: false,
@@ -60,6 +64,7 @@ impl Prefs {
                 "start_page" => p.start_page = v.to_string(),
                 "temp_fahrenheit" => p.temp_fahrenheit = truthy(v),
                 "reduced_motion" => p.reduced_motion = truthy(v),
+                "reduce_rendering" => p.reduce_rendering = truthy(v),
                 "monitor_gpu" => p.monitor_gpu = truthy(v),
                 "toasts" => p.toasts = truthy(v),
                 "always_on_top" => p.always_on_top = truthy(v),
@@ -88,10 +93,11 @@ impl Prefs {
             let _ = std::fs::create_dir_all(parent);
         }
         let body = format!(
-            "# Legion Lite preferences\nstart_page={}\ntemp_fahrenheit={}\nreduced_motion={}\nmonitor_gpu={}\ntoasts={}\nalways_on_top={}\npoll_secs={}\naccent={}\n",
+            "# Legion Lite preferences\nstart_page={}\ntemp_fahrenheit={}\nreduced_motion={}\nreduce_rendering={}\nmonitor_gpu={}\ntoasts={}\nalways_on_top={}\npoll_secs={}\naccent={}\n",
             self.start_page,
             self.temp_fahrenheit as u8,
             self.reduced_motion as u8,
+            self.reduce_rendering as u8,
             self.monitor_gpu as u8,
             self.toasts as u8,
             self.always_on_top as u8,

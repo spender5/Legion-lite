@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -343,6 +343,9 @@ pub fn gpu_info(root: &Path) -> Option<GpuInfo> {
 pub struct GpuMonitor {
     state: Arc<Mutex<GpuState>>,
     use_smi: Arc<AtomicBool>,
+    /// Milliseconds between probes (matches the GUI refresh setting,
+    /// floored by the caller so nvidia-smi is never spawned too often).
+    interval_ms: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
 }
@@ -351,10 +354,17 @@ impl GpuMonitor {
     pub fn spawn(root: impl Into<PathBuf>) -> Self {
         let state = Arc::new(Mutex::new(GpuState::Unknown));
         let use_smi = Arc::new(AtomicBool::new(true));
+        let interval_ms = Arc::new(AtomicU64::new(3000));
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
-        let (s, u, stop_thread, paused_thread, root) =
-            (state.clone(), use_smi.clone(), stop.clone(), paused.clone(), root.into());
+        let (s, u, interval_thread, stop_thread, paused_thread, root) = (
+            state.clone(),
+            use_smi.clone(),
+            interval_ms.clone(),
+            stop.clone(),
+            paused.clone(),
+            root.into(),
+        );
         std::thread::Builder::new()
             .name("gpu-monitor".into())
             .spawn(move || {
@@ -365,10 +375,11 @@ impl GpuMonitor {
                             *g = next;
                         }
                     }
-                    // nvidia-smi is a real process spawn, so sample it every
-                    // 3 s: fine for a live gauge, far cheaper when idle. Short
-                    // sleeps keep shutdown snappy without busy-waiting.
-                    for _ in 0..30 {
+                    // nvidia-smi is a real process spawn, so probe on the
+                    // configured cadence (default 3 s). Short sleeps keep
+                    // shutdown and interval changes snappy without spinning.
+                    let chunks = (interval_thread.load(Ordering::Relaxed) / 100).max(1);
+                    for _ in 0..chunks {
                         if stop_thread.load(Ordering::Relaxed) {
                             return;
                         }
@@ -380,6 +391,7 @@ impl GpuMonitor {
         GpuMonitor {
             state,
             use_smi,
+            interval_ms,
             stop,
             paused,
         }
@@ -391,6 +403,13 @@ impl GpuMonitor {
 
     pub fn set_use_smi(&self, on: bool) {
         self.use_smi.store(on, Ordering::Relaxed);
+    }
+
+    /// Set the probe cadence (clamped to 0.5-120 s). The GUI floors this
+    /// at 3 s so a 1 s UI refresh never turns into 1 s nvidia-smi spawns.
+    pub fn set_interval(&self, d: Duration) {
+        self.interval_ms
+            .store(d.as_millis().clamp(500, 120_000) as u64, Ordering::Relaxed);
     }
 
     pub fn use_smi(&self) -> bool {
